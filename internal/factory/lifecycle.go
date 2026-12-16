@@ -24,11 +24,12 @@ func (s *Server) submit(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (an
 	if !safeID.MatchString(order.ProductID) {
 		return nil, errInvalid
 	}
-	if err := lock(ctx, tx, "submit", order.ID); err != nil {
+	stateKey := orderStateKey(order.RunID, order.ID)
+	if err := lock(ctx, tx, "submit", stateKey); err != nil {
 		return nil, err
 	}
 	var previous OrderState
-	found, err := get(ctx, tx, "order", order.ID, &previous)
+	found, err := get(ctx, tx, "order", stateKey, &previous)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +49,7 @@ func (s *Server) submit(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (an
 			return nil, err
 		}
 		state := OrderState{Order: order, State: "live", Release: "1.0.0"}
-		return acceptance(order.ProductID), put(ctx, tx, "order", order.ID, state)
+		return acceptance(order.ProductID), put(ctx, tx, "order", stateKey, state)
 	}
 	if order.World.FactoryToken == "" || order.World.AppToken == "" || order.Now.IsZero() || !order.World.Expires.After(time.Now()) {
 		return nil, errInvalid
@@ -56,7 +57,38 @@ func (s *Server) submit(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (an
 	if _, err := wire.DecodeSecret(order.World.Secret); err != nil {
 		return nil, errInvalid
 	}
-	return acceptance(order.ProductID), put(ctx, tx, "order", order.ID, OrderState{Order: order, State: "queued"})
+	return acceptance(order.ProductID), put(ctx, tx, "order", stateKey, OrderState{Order: order, State: "queued"})
+}
+
+func orderStateKey(runID, orderID string) string     { return key("run", runID, "order", orderID) }
+func productStateKey(runID, productID string) string { return key("run", runID, "product", productID) }
+
+func loadProduct(ctx context.Context, r reader, productID string) (Product, bool, error) {
+	var active struct {
+		RunID string `json:"run_id"`
+	}
+	if found, err := get(ctx, r, "product-active", productID, &active); err != nil {
+		return Product{}, false, err
+	} else if found && active.RunID != "" {
+		var product Product
+		found, err := get(ctx, r, "product", productStateKey(active.RunID, productID), &product)
+		return product, found, err
+	}
+	// Read the pre-isolation key so an existing deployment can roll forward
+	// without losing its current release record.
+	var product Product
+	found, err := get(ctx, r, "product", productID, &product)
+	return product, found, err
+}
+
+func putProduct(ctx context.Context, tx pgx.Tx, productID string, product Product) error {
+	if product.RunID == "" {
+		return put(ctx, tx, "product", productID, product)
+	}
+	if err := put(ctx, tx, "product", productStateKey(product.RunID, productID), product); err != nil {
+		return err
+	}
+	return put(ctx, tx, "product-active", productID, map[string]string{"run_id": product.RunID})
 }
 
 func acceptance(product string) map[string]any {
@@ -154,7 +186,7 @@ func (s *Server) advance(ctx context.Context, tx pgx.Tx, state *OrderState) erro
 		return err
 	}
 	var product Product
-	found, err := get(ctx, tx, "product", order.ProductID, &product)
+	product, found, err := loadProduct(ctx, tx, order.ProductID)
 	if err != nil {
 		return err
 	}
@@ -184,7 +216,7 @@ func (s *Server) advance(ctx context.Context, tx pgx.Tx, state *OrderState) erro
 		}
 		product.PreviousVersion, product.Version, product.HolidayFrom = product.Version, "1.1.0", order.Now
 	}
-	if err := put(ctx, tx, "product", order.ProductID, product); err != nil {
+	if err := putProduct(ctx, tx, order.ProductID, product); err != nil {
 		return err
 	}
 	state.State, state.Release = "deploying", product.Version
@@ -203,13 +235,26 @@ func knownHolidayChange(change string) bool {
 
 func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]json.RawMessage, error) {
 	var view struct {
-		People []struct {
-			ID        string   `json:"id"`
-			Suggested []string `json:"suggested_questions"`
-		} `json:"people"`
+		People       []discoveryPerson `json:"people"`
+		Stakeholders []discoveryPerson `json:"stakeholders"`
+		Personas     []discoveryPerson `json:"personas"`
+		Data         struct {
+			People       []discoveryPerson `json:"people"`
+			Stakeholders []discoveryPerson `json:"stakeholders"`
+			Personas     []discoveryPerson `json:"personas"`
+		} `json:"data"`
 	}
 	if err := client.Call(ctx, "view", map[string]any{}, &view); err != nil {
 		return nil, err
+	}
+	people := append([]discoveryPerson{}, view.People...)
+	people = append(people, view.Stakeholders...)
+	people = append(people, view.Personas...)
+	people = append(people, view.Data.People...)
+	people = append(people, view.Data.Stakeholders...)
+	people = append(people, view.Data.Personas...)
+	if len(people) == 0 && !smoke {
+		return nil, errors.New("discovery view contained no stakeholders")
 	}
 	questions := map[string]string{
 		"rosa":  "What outcomes count as success, and which cases require a human under R11?",
@@ -218,19 +263,40 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 		"sam":   "Which service tools, approval channel, retry and deduplication behavior should we use in test mode?",
 	}
 	evidence := map[string]json.RawMessage{}
-	for _, person := range view.People {
-		question := questions[person.ID]
-		if smoke && len(person.Suggested) > 0 {
-			question = person.Suggested[0]
-		}
-		if question == "" {
+	for index, person := range people {
+		id := first(person.ID, person.PersonaID, person.Slug)
+		if id == "" {
 			continue
 		}
-		var answer json.RawMessage
-		if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": person.ID, "question": question}, &answer); err != nil {
-			return nil, err
+		ask := append([]string{}, person.Suggested...)
+		if len(ask) == 0 {
+			if question := questions[id]; question != "" {
+				ask = []string{question}
+			} else {
+				ask = []string{discoveryQuestion(index, person.Name, person.Role)}
+			}
 		}
-		evidence[person.ID], _ = json.Marshal(map[string]any{"question": question, "answer": answer})
+		if len(ask) > 4 {
+			ask = ask[:4]
+		}
+		answers := make([]map[string]any, 0, len(ask))
+		for _, question := range uniqueStrings(ask) {
+			question = strings.TrimSpace(question)
+			if question == "" {
+				continue
+			}
+			var answer json.RawMessage
+			if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": question}, &answer); err != nil {
+				return nil, err
+			}
+			answers = append(answers, map[string]any{"question": question, "answer": answer})
+		}
+		if len(answers) > 0 {
+			evidence[id], _ = json.Marshal(map[string]any{"name": person.Name, "role": person.Role, "answers": answers})
+		}
+	}
+	if !smoke && len(evidence) == 0 {
+		return nil, errors.New("discovery returned no interview evidence")
 	}
 	if !smoke {
 		list, err := client.Tools(ctx)
@@ -242,6 +308,47 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 		}
 	}
 	return evidence, nil
+}
+
+type discoveryPerson struct {
+	ID        string   `json:"id"`
+	PersonaID string   `json:"persona_id"`
+	Slug      string   `json:"slug"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Suggested []string `json:"suggested_questions"`
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}
+
+func discoveryQuestion(index int, name, role string) string {
+	label := strings.TrimSpace(strings.TrimSpace(name + " " + role))
+	suffix := ""
+	if label != "" {
+		suffix = " for " + label
+	}
+	questions := []string{
+		"What customer outcomes and cases require human review, including safety, legal, dispute, and repeat-return cases?",
+		"What are the return windows, condition rules, defect and wrong-item exceptions, and holiday effective dates?",
+		"What are the refund, credit, exchange, replacement, shipping, label-fee, and approval rules?",
+		"Which service tools, ticket statuses, approval channel, retry rules, and duplicate-handling rules are required?",
+	}
+	return questions[index%len(questions)] + suffix
 }
 
 func (s *Server) announceRelease(ctx context.Context, client *wire.Client, state OrderState) error {

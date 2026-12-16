@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 type Model struct {
@@ -41,17 +43,46 @@ func (m Model) Extract(ctx context.Context, request, schema string, out any) err
 	req.Header.Set("Authorization", "Bearer "+m.Key)
 	res, err := m.HTTP.Do(req)
 	if err != nil {
-		return errors.New("model request failed")
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("provider_timeout")
+		}
+		return errors.New("provider_unavailable")
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return errors.New("model returned an HTTP error")
+		switch res.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return errors.New("provider_authentication_error")
+		case http.StatusTooManyRequests:
+			return errors.New("provider_rate_limited")
+		case http.StatusBadRequest:
+			return errors.New("provider_invalid_request")
+		default:
+			if res.StatusCode >= 500 {
+				return errors.New("provider_unavailable")
+			}
+			return fmt.Errorf("provider_http_%d", res.StatusCode)
+		}
 	}
 	var result struct {
 		Choices []struct{ Message struct{ Content string } }
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&result); err != nil || len(result.Choices) == 0 {
-		return errors.New("invalid model response")
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&result); err != nil {
+		return errors.New("provider_invalid_response")
 	}
-	return json.Unmarshal([]byte(result.Choices[0].Message.Content), out)
+	if len(result.Choices) == 0 || strings.TrimSpace(result.Choices[0].Message.Content) == "" {
+		return errors.New("provider_empty_response")
+	}
+	content := strings.TrimSpace(result.Choices[0].Message.Content)
+	if strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(content, "```")
+		if newline := strings.IndexByte(content, '\n'); newline >= 0 {
+			content = content[newline+1:]
+		}
+		content = strings.TrimSuffix(strings.TrimSpace(content), "```")
+	}
+	if err := json.Unmarshal([]byte(content), out); err != nil {
+		return errors.New("schema_validation_failed")
+	}
+	return nil
 }

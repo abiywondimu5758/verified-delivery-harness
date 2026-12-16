@@ -106,18 +106,39 @@ func (s services) call(ctx context.Context, name string, candidates arguments, o
 }
 
 type ticketData struct {
-	Text   string
-	Ticket struct {
-		ID            string `json:"id"`
-		Customer      string `json:"customer"`
-		CustomerID    string `json:"customer_id"`
-		Email         string `json:"email"`
-		CustomerEmail string `json:"customer_email"`
-		OrderID       string `json:"order_id"`
-		Text          string `json:"text"`
-		Subject       string `json:"subject"`
-		Created       string `json:"created_at"`
+	Text            string          `json:"text"`
+	Body            string          `json:"body"`
+	Message         string          `json:"message"`
+	Description     string          `json:"description"`
+	CustomerMessage string          `json:"customer_message"`
+	Messages        []ticketMessage `json:"messages"`
+	Conversation    []ticketMessage `json:"conversation"`
+	Ticket          struct {
+		ID              string          `json:"id"`
+		Customer        string          `json:"customer"`
+		CustomerID      string          `json:"customer_id"`
+		Email           string          `json:"email"`
+		CustomerEmail   string          `json:"customer_email"`
+		OrderID         string          `json:"order_id"`
+		Text            string          `json:"text"`
+		Body            string          `json:"body"`
+		Message         string          `json:"message"`
+		Description     string          `json:"description"`
+		CustomerMessage string          `json:"customer_message"`
+		Messages        []ticketMessage `json:"messages"`
+		Conversation    []ticketMessage `json:"conversation"`
+		Subject         string          `json:"subject"`
+		Created         string          `json:"created_at"`
 	}
+}
+
+type ticketMessage struct {
+	Text       string `json:"text"`
+	Body       string `json:"body"`
+	Message    string `json:"message"`
+	Role       string `json:"role"`
+	AuthorRole string `json:"author_role"`
+	SenderType string `json:"sender_type"`
 }
 
 type orderData struct {
@@ -139,10 +160,24 @@ type paymentOrder struct {
 func (s services) ticket(ctx context.Context, id string) (ticketData, error) {
 	var result ticketData
 	err := s.call(ctx, "helpdesk_get_ticket", arguments{"ticket_id": id}, &result)
-	if result.Text == "" {
-		result.Text = result.Ticket.Text
-	}
+	result.Text = first(result.Text, result.Body, result.Message, result.Description, result.CustomerMessage,
+		result.Ticket.Text, result.Ticket.Body, result.Ticket.Message, result.Ticket.Description, result.Ticket.CustomerMessage,
+		customerMessageText(result.Messages...), customerMessageText(result.Conversation...),
+		customerMessageText(result.Ticket.Messages...), customerMessageText(result.Ticket.Conversation...))
 	return result, err
+}
+
+func customerMessageText(messages ...ticketMessage) string {
+	for _, message := range messages {
+		author := strings.ToLower(first(message.AuthorRole, message.Role, message.SenderType))
+		if author != "" && author != "customer" && author != "user" && author != "requester" {
+			continue
+		}
+		if text := first(message.Text, message.Body, message.Message); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func (s services) order(ctx context.Context, id string) (orderData, error) {

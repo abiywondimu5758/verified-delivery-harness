@@ -97,6 +97,31 @@ func (c *Client) Call(ctx context.Context, name string, arguments any, out any) 
 	if len(data) == 0 && len(result.Content) == 1 && result.Content[0]["type"] == "text" {
 		data = []byte(result.Content[0]["text"])
 	}
+	return decodeToolResult(name, data, out)
+}
+
+// decodeToolResult accepts both direct MCP structured content and the
+// Sim Hours envelope, which places the tool payload under data and reports
+// tool failures under error. Keeping this at the wire boundary prevents every
+// service-specific decoder from silently accepting an empty object.
+func decodeToolResult(name string, data []byte, out any) error {
+	var envelope struct {
+		OK    *bool           `json:"ok"`
+		Data  json.RawMessage `json:"data"`
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(data, &envelope); err == nil &&
+		(envelope.OK != nil || envelope.Error != nil) {
+		if envelope.Error != nil && envelope.Error.Message != "" {
+			return fmt.Errorf("%s returned tool error %s: %s", name, envelope.Error.Code, envelope.Error.Message)
+		}
+		if len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+			data = envelope.Data
+		}
+	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("%s returned an unexpected result", name)
 	}

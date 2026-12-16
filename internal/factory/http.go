@@ -157,8 +157,16 @@ func (s *Server) call(ctx context.Context, webhook string, call wire.Call) (any,
 			return nil, errInvalid
 		}
 		var state OrderState
-		found, err := get(ctx, s.Store.Pool, "order", args.ID, &state)
-		if err != nil {
+		var raw []byte
+		err := s.Store.Pool.QueryRow(ctx, `SELECT value FROM factory_state
+ WHERE namespace='order' AND value->'order'->>'order_id'=$1
+ ORDER BY updated_at DESC LIMIT 1`, args.ID).Scan(&raw)
+		found := err == nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			found = false
+		} else if err != nil {
+			return nil, err
+		} else if err := json.Unmarshal(raw, &state); err != nil {
 			return nil, err
 		}
 		if !found {

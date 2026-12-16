@@ -95,7 +95,7 @@ func TestSignedContractThroughHTTP(t *testing.T) {
 	}
 	wg.Wait()
 	var count int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM factory_state WHERE namespace='delivery' AND key=$1", key("order-"+prefix, "delivery-"+prefix)).Scan(&count); err != nil || count != 1 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM factory_state WHERE namespace='delivery' AND key=$1", key("contract-smoke", "order-"+prefix, "delivery-"+prefix)).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("receipt count %d: %v", count, err)
 	}
 }

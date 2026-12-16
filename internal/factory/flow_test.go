@@ -157,13 +157,14 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 		for range 2 {
 			err := store.Transaction(ctx, func(tx pgx.Tx) error {
 				var state OrderState
-				if _, err := get(ctx, tx, "order", order.ID, &state); err != nil {
+				stateKey := orderStateKey(order.RunID, order.ID)
+				if _, err := get(ctx, tx, "order", stateKey, &state); err != nil {
 					return err
 				}
 				if err := s.advance(ctx, tx, &state); err != nil {
 					return err
 				}
-				return put(ctx, tx, "order", order.ID, state)
+				return put(ctx, tx, "order", stateKey, state)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -210,7 +211,7 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 			t.Fatalf("webhook response %d", response.Code)
 		}
 	}
-	eventID := key(base.ID, "tent")
+	eventID := key(base.RunID, base.ID, "tent")
 	if _, err := pool.Exec(ctx, "UPDATE factory_state SET updated_at=now()-interval '2 seconds' WHERE namespace='event' AND key=$1", eventID); err != nil {
 		t.Fatal(err)
 	}

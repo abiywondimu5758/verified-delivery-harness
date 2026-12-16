@@ -27,7 +27,7 @@ type event struct {
 	} `json:"data"`
 }
 
-func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, productID, base string, work plan) (string, string, error) {
+func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, productID, runID, base string, work plan) (string, string, error) {
 	decision := work.Decision
 	if decision.Action == "replacement" {
 		var result struct {
@@ -62,7 +62,7 @@ func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, product
 		if err := svc.call(ctx, "helpdesk_note", arguments{"ticket_id": work.Ticket, "text": "Awaiting refund approval.", "note": "Awaiting refund approval.", "body": "Awaiting refund approval.", "idempotency_key": key(base, "approval-note")}, nil); err != nil {
 			return "", "", err
 		}
-		if err := put(ctx, tx, "approval", key(productID, result.ID), approval{Plan: work, Base: base}); err != nil {
+		if err := put(ctx, tx, "approval", key(runID, productID, result.ID), approval{Plan: work, Base: base}); err != nil {
 			return "", "", err
 		}
 		return "deferred", "Awaiting approval under R10", nil
@@ -148,8 +148,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	var product Product
-	found, err := get(ctx, s.Store.Pool, "product", productID, &product)
+	product, found, err := loadProduct(ctx, s.Store.Pool, productID)
 	if err != nil {
 		http.Error(w, "temporarily unavailable", 503)
 		return
@@ -182,9 +181,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid approval event", 400)
 		return
 	}
-	queued := approvalEvent{Product: productID, Event: incoming}
-	id := key(productID, data.ID)
-	message := key(productID, r.Header.Get("webhook-id"))
+	queued := approvalEvent{Product: productID, RunID: product.RunID, Event: incoming}
+	id := key(product.RunID, productID, data.ID)
+	message := key(product.RunID, productID, r.Header.Get("webhook-id"))
 	err = s.Store.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, "event-message", message); err != nil {
 			return err
@@ -218,6 +217,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 
 type approvalEvent struct {
 	Product  string
+	RunID    string `json:"run_id,omitempty"`
 	Event    event
 	Done     bool `json:"done"`
 	Error    string
@@ -288,8 +288,10 @@ func (s *Server) applyApproval(ctx context.Context, tx pgx.Tx, id string, item a
 	if *item.Event.Data.Amount != d.Cents+d.Shipping {
 		return errors.New("approval amount differs from recorded plan")
 	}
-	var product Product
-	found, err = get(ctx, tx, "product", item.Product, &product)
+	product, found, err := loadProduct(ctx, tx, item.Product)
+	if item.RunID != "" {
+		found, err = get(ctx, tx, "product", productStateKey(item.RunID, item.Product), &product)
+	}
 	if err != nil || !found || s.StopMutations || !product.World.Expires.After(time.Now()) {
 		return firstError(err, errInFlight)
 	}
