@@ -194,14 +194,18 @@ func (s *Server) call(ctx context.Context, webhook string, call wire.Call) (any,
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(append([]byte(call.Name+"\n"), canonical...)))
 	var value json.RawMessage
 	err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
-		if err := lock(ctx, tx, "message", webhook); err != nil {
+		messageKey, err := s.messageKey(ctx, tx, call, webhook)
+		if err != nil {
+			return err
+		}
+		if err := lock(ctx, tx, "message", messageKey); err != nil {
 			return err
 		}
 		var previous struct {
 			Fingerprint string
 			Result      json.RawMessage
 		}
-		found, err := get(ctx, tx, "message", webhook, &previous)
+		found, err := get(ctx, tx, "message", messageKey, &previous)
 		if err != nil {
 			return err
 		}
@@ -225,7 +229,41 @@ func (s *Server) call(ctx context.Context, webhook string, call wire.Call) (any,
 		if err != nil {
 			return err
 		}
-		return put(ctx, tx, "message", webhook, map[string]any{"Fingerprint": fingerprint, "Result": value})
+		return put(ctx, tx, "message", messageKey, map[string]any{"Fingerprint": fingerprint, "Result": value})
 	})
 	return value, err
+}
+
+func (s *Server) messageKey(ctx context.Context, tx pgx.Tx, call wire.Call, webhook string) (string, error) {
+	if call.Name == "submit_order" {
+		var order struct {
+			RunID string `json:"run_id"`
+		}
+		if json.Unmarshal(call.Arguments, &order) != nil || !safeID.MatchString(order.RunID) {
+			return "", errInvalid
+		}
+		return key("message", order.RunID, webhook), nil
+	}
+	var delivery struct {
+		ProductID string `json:"product_id"`
+	}
+	if json.Unmarshal(call.Arguments, &delivery) != nil || !safeID.MatchString(delivery.ProductID) {
+		return "", errInvalid
+	}
+	var active struct {
+		RunID string `json:"run_id"`
+	}
+	if found, err := get(ctx, tx, "product-active", delivery.ProductID, &active); err != nil {
+		return "", err
+	} else if found && active.RunID != "" {
+		return key("message", active.RunID, webhook), nil
+	}
+	product, found, err := loadProduct(ctx, tx, delivery.ProductID)
+	if err != nil {
+		return "", err
+	}
+	if found && product.RunID != "" {
+		return key("message", product.RunID, webhook), nil
+	}
+	return key("message", "contract-smoke", delivery.ProductID, webhook), nil
 }

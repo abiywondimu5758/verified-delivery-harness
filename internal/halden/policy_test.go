@@ -37,6 +37,8 @@ func TestWorkedExamples(t *testing.T) {
 		{"holiday day 45", "2026-11-15", 9000, func(c *Case) { c.Holiday = true; c.Now = time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC) }, "refund", Solved, 8200, false},
 		{"missing parts", "2026-12-01", 10000, func(c *Case) { c.Facts.MissingParts = true }, "refund", Solved, 7700, false},
 		{"prior refund cap", "2026-12-01", 20000, func(c *Case) { remaining := int64(300); c.Line.Remaining = &remaining }, "refund", Solved, 300, false},
+		{"eligible exchange", "2026-12-01", 18000, func(c *Case) { c.Facts.Intent = "exchange"; c.Facts.ExchangeItem = "jacket-blue-medium" }, "exchange", Solved, 17200, false},
+		{"exchange variant missing", "2026-12-01", 18000, func(c *Case) { c.Facts.Intent = "exchange" }, "", Waiting, 0, false},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

@@ -146,9 +146,10 @@ func (s *Server) makePlan(ctx context.Context, svc services, product Product, de
 	}
 	facts, err := s.extract(ctx, ticket.Text)
 	if err != nil {
-		work.Decision = halden.Escalate()
-		work.Decision.Reply = "I'm sending this request to our support team to review the details."
-		return work, nil
+		if s.Log != nil {
+			s.Log.Warn("ticket classification could not start", "run", product.RunID, "ticket", ticketID, "reason", err.Error())
+		}
+		return work, err
 	}
 	if facts.Safety || facts.Legal {
 		work.Decision = halden.Escalate()

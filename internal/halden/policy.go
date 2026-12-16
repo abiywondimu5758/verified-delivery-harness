@@ -175,6 +175,12 @@ func Decide(c Case) Decision {
 	default:
 		decision.Action = "refund"
 	}
+	if facts.Intent == "exchange" && decision.Action == "refund" {
+		if facts.ExchangeItem == "" {
+			return Decision{Status: Waiting, Reply: "Which item or variant would you like in exchange? [R2]."}
+		}
+		decision.Action = "exchange"
+	}
 	if !decision.FreeLabel {
 		base = max(0, base-800)
 	}

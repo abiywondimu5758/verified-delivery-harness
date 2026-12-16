@@ -124,7 +124,7 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 			default:
 				t.Errorf("unexpected world call %s", call.Name)
 			}
-			result = map[string]any{"structuredContent": output}
+			result = map[string]any{"structuredContent": map[string]any{"ok": true, "data": output, "error": nil}}
 		}
 		return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result}), nil
 	})}
@@ -237,6 +237,19 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 	duplicate := delivery("repeat-"+suffix, "tent", "tent", initial.Add(2*time.Minute))
 	if duplicate.Version != "1.0.0" || duplicate.Status != "deferred" || len(refunds) != 1 || announced != 2 {
 		t.Fatalf("unexpected duplicate: %+v", duplicate)
+	}
+	secondRun := base
+	secondRun.RunID = "second-run-" + suffix
+	secondRun.World.FactoryToken = "factory-second-run"
+	secondRun.World.AppToken = "app-second-run"
+	processOrder(secondRun)
+	secondReceipt := delivery("first-"+suffix, "tent", "tent", initial.Add(3*time.Minute))
+	if secondReceipt.Status != "deferred" || secondReceipt.Version != "1.0.0" || announced != 3 {
+		t.Fatalf("second run reused first run's state: %+v, releases=%d", secondReceipt, announced)
+	}
+	var freshPlan plan
+	if exists, err := get(ctx, pool, "plan", key(secondRun.RunID, secondRun.ID, "tent"), &freshPlan); err != nil || !exists || freshPlan.Ticket != "tent" {
+		t.Fatalf("second run has no independent plan: %+v, %v", freshPlan, err)
 	}
 }
 
