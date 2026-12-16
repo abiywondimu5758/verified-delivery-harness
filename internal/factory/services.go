@@ -146,6 +146,7 @@ type orderData struct {
 	Number        string `json:"id"`
 	DeliveryDate  string `json:"delivery_date"`
 	DeliveredDate string `json:"delivered"`
+	DeliveredOn   string `json:"delivered_on"`
 	LineItems     []struct {
 		halden.Line
 		AlternateID string `json:"id"`
@@ -194,12 +195,15 @@ func (s services) order(ctx context.Context, id string) (orderData, error) {
 		info.ID = id
 	}
 	if info.Delivered == "" {
-		info.Delivered = first(info.DeliveryDate, info.DeliveredDate)
+		info.Delivered = first(info.DeliveredOn, info.DeliveryDate, info.DeliveredDate)
 	}
 	for index := range info.LineItems {
 		line := &info.LineItems[index]
 		if line.ID == "" {
 			line.ID = line.AlternateID
+		}
+		if line.ID == "SHIP" && info.Shipping == 0 {
+			info.Shipping = line.Paid
 		}
 	}
 	return info, err
@@ -215,7 +219,7 @@ func (s services) findOrder(ctx context.Context, email string) (string, error) {
 			ID      string `json:"id"`
 		} `json:"orders"`
 	}
-	if err := s.call(ctx, "payments_find_orders", arguments{"email": email, "customer_email": email}, &result); err != nil {
+	if err := s.call(ctx, "payments_find_orders", arguments{"query": email, "email": email, "customer_email": email}, &result); err != nil {
 		return "", err
 	}
 	if len(result.Orders) != 1 {

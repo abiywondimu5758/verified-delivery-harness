@@ -16,6 +16,7 @@ import (
 
 type plan struct {
 	Ticket, Order, Line, Part, Exchange, Version string
+	Customer                                     string
 	Case                                         halden.Case
 	Decision                                     halden.Decision
 }
@@ -182,7 +183,8 @@ func (s *Server) makePlan(ctx context.Context, svc services, product Product, de
 		work.Decision = halden.Escalate()
 		return work, nil
 	}
-	count, err := svc.returnCount(ctx, first(ticket.Ticket.CustomerID, ticket.Ticket.Customer, email))
+	work.Customer = first(ticket.Ticket.CustomerID, ticket.Ticket.Customer, email)
+	count, err := svc.returnCount(ctx, work.Customer)
 	if err != nil {
 		return work, err
 	}

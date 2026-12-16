@@ -135,7 +135,11 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 			default:
 				t.Errorf("unexpected world call %s", call.Name)
 			}
-			result = map[string]any{"structuredContent": map[string]any{"ok": true, "data": output, "error": nil}}
+			var payload any = output
+			if call.Name != "view" && call.Name != "ask_person" && call.Name != "mark_build_complete" && call.Name != "report_change_live" {
+				payload = map[string]any{"tool": call.Name, "status": "ok", "response": output, "replayed": false}
+			}
+			result = map[string]any{"structuredContent": map[string]any{"ok": true, "data": payload, "error": nil}}
 		}
 		return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result}), nil
 	})}

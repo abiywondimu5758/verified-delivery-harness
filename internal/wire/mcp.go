@@ -131,6 +131,23 @@ func decodeToolResult(name string, data []byte, out any) error {
 			return fmt.Errorf("%s returned no tool data", name)
 		}
 	}
+	// World service calls wrap their result in a service receipt inside data.
+	// Keep ordinary tool payloads intact unless the receipt identifies its tool.
+	var receipt struct {
+		Tool     string          `json:"tool"`
+		Status   string          `json:"status"`
+		Response json.RawMessage `json:"response"`
+	}
+	if json.Unmarshal(data, &receipt) == nil && receipt.Tool == name && receipt.Status != "" {
+		if receipt.Status != "ok" {
+			var failure struct {
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(receipt.Response, &failure)
+			return fmt.Errorf("%s returned service error %s", name, failure.Error)
+		}
+		data = receipt.Response
+	}
 	if out == nil {
 		return nil
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/halden"
@@ -35,7 +36,10 @@ func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, product
 			Out    bool `json:"out_of_stock"`
 		}
 		if err := svc.call(ctx, "payments_replacement", effectArgs(work, base, "replacement"), &result); err != nil {
-			return "", "", err
+			if !strings.Contains(err.Error(), "service error out_of_stock") {
+				return "", "", err
+			}
+			result.Out = true
 		}
 		if result.Out || result.Status == "out_of_stock" {
 			work.Case.Facts.Intent = "replacement_unavailable"
@@ -51,6 +55,7 @@ func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, product
 		err := svc.call(ctx, "teamchat_request_approval", arguments{
 			"channel": "refund-approvals", "subject": work.Ticket, "ticket_id": work.Ticket,
 			"amount": amount, "amount_cents": amount, "summary": decision.Reply,
+			"reason":  decision.Reply,
 			"message": decision.Reply, "idempotency_key": key(base, "approval"),
 		}, &result)
 		if err != nil {
@@ -76,6 +81,7 @@ func (s *Server) applyPlan(ctx context.Context, tx pgx.Tx, svc services, product
 func effectArgs(work plan, base, operation string) arguments {
 	d := work.Decision
 	args := arguments{
+		"customer": work.Customer,
 		"order_id": work.Order, "line_id": work.Line, "line_item_id": work.Line, "ticket_id": work.Ticket,
 		"amount": d.Cents, "amount_cents": d.Cents, "shipping_fee": d.Shipping, "shipping_amount": d.Shipping,
 		"shipping_cents": d.Shipping, "shipping_refund": d.Shipping, "refund_shipping": d.Shipping > 0,
@@ -104,24 +110,15 @@ func finish(ctx context.Context, svc services, work plan, base string) error {
 	case "refund", "credit", "exchange":
 		tool := "payments_" + d.Action
 		args := effectArgs(work, base, d.Action)
-		if d.Shipping > 0 {
-			supported, err := svc.args(tool, args)
-			if err != nil {
-				return err
-			}
-			explicit := false
-			for _, field := range []string{"shipping_fee", "shipping_amount", "shipping_cents", "shipping_refund", "refund_shipping"} {
-				if _, ok := supported[field]; ok {
-					explicit = true
-					break
-				}
-			}
-			if !explicit {
-				return errors.New("world refund schema has no explicit shipping field")
-			}
-		}
 		if err := svc.call(ctx, tool, args, nil); err != nil {
 			return err
+		}
+		if d.Shipping > 0 {
+			shipping := effectArgs(work, base, "shipping-refund")
+			shipping["line_id"], shipping["amount"] = "SHIP", d.Shipping
+			if err := svc.call(ctx, "payments_refund", shipping, nil); err != nil {
+				return err
+			}
 		}
 	}
 	if d.Action == "refund" || d.Action == "credit" || d.Action == "exchange" || d.Action == "replacement" {
