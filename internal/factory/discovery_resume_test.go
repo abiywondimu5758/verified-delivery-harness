@@ -49,6 +49,48 @@ func TestDiscoveryResumesCompletedQuestions(t *testing.T) {
 	}
 }
 
+func TestDiscoveryDoesNotDropLaterPolicyQuestions(t *testing.T) {
+	asked := map[string]bool{}
+	client := &wire.Client{URL: "https://simhours.example/mcp", AllowedHost: "simhours.example", HTTP: &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
+		var incoming wire.Request
+		_ = json.NewDecoder(req.Body).Decode(&incoming)
+		var call wire.Call
+		_ = json.Unmarshal(incoming.Params, &call)
+		var args map[string]string
+		_ = json.Unmarshal(call.Arguments, &args)
+		var result any = map[string]string{"reply": "The requested policy is confirmed."}
+		if call.Name == "view" {
+			result = map[string]any{"people": []map[string]string{{"id": "ivy"}, {"id": "tomas"}, {"id": "rosa"}, {"id": "sam"}}}
+		} else {
+			asked[args["question"]] = true
+		}
+		return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"structuredContent": result}}), nil
+	})}}
+	evidence, err := discover(context.Background(), client, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range []string{"R1 ", "R2", "R3 ", "R4 ", "R5 ", "R6 ", "R7 ", "R8 ", "R9 ", "R12 ", "approval", "duplicate", "replies", "success"} {
+		found := false
+		for q := range asked {
+			if strings.Contains(q, topic) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("discovery omitted topic %s", topic)
+		}
+	}
+	before := len(asked)
+	_, err = discover(context.Background(), client, true, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != before {
+		t.Fatal("resume added unexpected questions")
+	}
+}
+
 func TestGenericInterviewFollowup(t *testing.T) {
 	if relevantInterviewAnswer("What is the R12 kit part refund formula?", json.RawMessage(`{"reply":"R6 Cap. Never exceed the amount paid."}`)) {
 		t.Fatal("wrong-clause answer accepted")

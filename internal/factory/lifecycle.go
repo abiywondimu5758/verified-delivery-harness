@@ -272,21 +272,30 @@ func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map
 			"Which return cases must go to a person, including safety, legal, disputes and frequent returns?",
 			"How do you measure success?",
 			"How should we handle an ambiguous order or item without guessing?",
+			"What does R9 require to identify an order?",
 		},
 		"tomas": {
 			"What is the exact refund or credit approval limit, and which channel receives approval requests?",
 			"What does R5 say about shipping?",
 			"What is the R12 kit part refund formula?",
+			"What does R6 say about previous refunds and the refund cap?",
+			"What does R7 say about incomplete returns?",
 		},
 		"ivy": {
 			"What is the R1 return window?",
 			"What does R3 say about defects?",
 			"What does R8 say about gifts?",
+			"How do we handle late returns under R2?",
+			"What does R4 say about final-sale items?",
+			"What does R12 say about kit parts?",
+			"How should replies read?",
 		},
 		"sam": {
 			"What errors should we expect?",
 			"Which channel receives approval requests?",
 			"How should we retry failed requests?",
+			"How do approval decisions arrive?",
+			"How do we handle duplicate messages?",
 		},
 	}
 	for index, person := range people {
@@ -302,9 +311,6 @@ func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map
 			if len(ask) == 0 {
 				ask = []string{discoveryQuestion(index, person.Name, person.Role)}
 			}
-		}
-		if len(ask) > 4 {
-			ask = ask[:4]
 		}
 		answers := make([]map[string]any, 0, len(ask))
 		var previous struct {

@@ -16,7 +16,7 @@ func genericInterviewAnswer(raw json.RawMessage) bool {
 }
 
 func focusedFollowup(question string) string {
-	for _, clause := range []string{"R1", "R3", "R5", "R8", "R12"} {
+	for _, clause := range []string{"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"} {
 		if strings.Contains(question, clause+" ") {
 			return "Please explain " + clause + " only."
 		}
@@ -32,7 +32,7 @@ func relevantInterviewAnswer(question string, raw json.RawMessage) bool {
 		return false
 	}
 	text := strings.ToUpper(string(raw))
-	for _, clause := range []string{"R1", "R3", "R5", "R8", "R12"} {
+	for _, clause := range []string{"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12"} {
 		if strings.Contains(question, clause+" ") && strings.Contains(text, "R") {
 			// Explicitly citing a different clause is evidence of a mismatched answer.
 			for _, other := range []string{"R1 ", "R2 ", "R3 ", "R4 ", "R5 ", "R6 ", "R7 ", "R8 ", "R9 ", "R10 ", "R11 ", "R12 "} {
