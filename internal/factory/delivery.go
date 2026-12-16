@@ -273,9 +273,10 @@ func (s *Server) extract(ctx context.Context, message string) (halden.Facts, err
 }
 
 var (
-	orderPattern       = regexp.MustCompile(`(?i)\border\s*(?:number|no\.?|id)?\s*[:#-]?\s*([a-z0-9][a-z0-9_-]{2,})`)
-	quotedPattern      = regexp.MustCompile(`['"]([^'"]{2,80})['"]`)
-	exchangeSKUPattern = regexp.MustCompile(`(?i)\b(?:sku\s*[:#]?\s*|(?:exchange|swap)\s+(?:it\s+)?(?:for|to)\s+)([a-z0-9]+(?:[-_][a-z0-9]+)+)\b`)
+	orderPattern          = regexp.MustCompile(`(?i)\border\s*(?:number|no\.?|id)?\s*[:#-]?\s*([a-z0-9][a-z0-9_-]{2,})`)
+	orderReferencePattern = regexp.MustCompile(`(?i)\b(?:from|for)\s+([a-z]{2,8}-\d{2,})\b`)
+	quotedPattern         = regexp.MustCompile(`['"]([^'"]{2,80})['"]`)
+	exchangeSKUPattern    = regexp.MustCompile(`(?i)\b(?:sku\s*[:#]?\s*|(?:exchange|swap)\s+(?:it\s+)?(?:for|to)\s+)([a-z0-9]+(?:[-_][a-z0-9]+)+)\b`)
 )
 
 func normalizeFacts(facts halden.Facts) halden.Facts {
@@ -322,6 +323,13 @@ func mergeFacts(model, observed halden.Facts) halden.Facts {
 	if model.Intent == "" || model.Intent == "unknown" {
 		model.Intent = observed.Intent
 	}
+	// An exchange changes the requested SKU and therefore must be explicit in
+	// the customer's words.  The model is allowed to infer ordinary refund or
+	// replacement handling from context, but a bare return must never become an
+	// exchange merely because the classifier guessed one.
+	if observed.Intent != "exchange" && model.Intent == "exchange" && observed.ExchangeItem == "" {
+		model.Intent = observed.Intent
+	}
 	model.Safety = model.Safety || observed.Safety
 	model.Legal = model.Legal || observed.Legal
 	model.GiftRecipient = model.GiftRecipient || observed.GiftRecipient
@@ -339,6 +347,11 @@ func extractDeterministic(message string) halden.Facts {
 		case "please", "number", "id", "is", "was", "the", "my":
 		default:
 			facts.OrderID = candidate
+		}
+	}
+	if facts.OrderID == "" {
+		if match := orderReferencePattern.FindStringSubmatch(message); len(match) == 2 {
+			facts.OrderID = strings.TrimSpace(match[1])
 		}
 	}
 	facts.Safety = containsAny(text, "injured", "injury", "hurt", "caught fire", "fire hazard", "unsafe", "safety")

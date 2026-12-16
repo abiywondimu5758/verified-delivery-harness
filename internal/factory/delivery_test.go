@@ -66,3 +66,19 @@ func TestPartDescriptionMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordedHaldenMessagesDoNotInventExchange(t *testing.T) {
+	observed := extractDeterministic("Returning the trail shirt from HO-123, unused.")
+	got := mergeFacts(halden.Facts{Item: "trail shirt", Condition: "unused", Intent: "exchange"}, observed)
+	if got.Intent != "unknown" {
+		t.Fatalf("bare return was classified as %q; want unknown/refund policy default", got.Intent)
+	}
+	if got.OrderID != "HO-123" || got.Condition != "unused" {
+		t.Fatalf("recorded TK-123 facts = %+v", got)
+	}
+
+	got = mergeFacts(halden.Facts{Item: "tent", Part: "tent stakes", Condition: "damaged", Intent: "unknown"}, extractDeterministic("The tent stakes from HO-127 arrived bent, half of them are unusable."))
+	if got.Condition != "damaged" || got.Part != "tent stakes" || got.Intent != "unknown" {
+		t.Fatalf("recorded TK-127 facts = %+v", got)
+	}
+}
