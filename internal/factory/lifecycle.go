@@ -57,6 +57,14 @@ func (s *Server) submit(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (an
 	if _, err := wire.DecodeSecret(order.World.Secret); err != nil {
 		return nil, errInvalid
 	}
+	if order.Kind == "new_product" {
+		// Claim the product routing slot before the asynchronous build starts.
+		// This prevents a delivery for a new run from falling through to an
+		// older run's product record while the release is still queued.
+		if err := put(ctx, tx, "product-active", order.ProductID, map[string]string{"run_id": order.RunID}); err != nil {
+			return nil, err
+		}
+	}
 	return acceptance(order.ProductID), put(ctx, tx, "order", stateKey, OrderState{Order: order, State: "queued"})
 }
 
