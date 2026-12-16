@@ -39,7 +39,7 @@ jobs:
           test -z "$unformatted" || { printf '%s\n' "$unformatted"; exit 1; }
           go mod verify
           go vet ./...
-          bash -n deploy/release.sh
+          for script in deploy/*.sh; do bash -n "$script"; done
       - name: Run tests with the race detector
         run: go test -race -coverprofile=coverage.out ./...
       - name: Build the runtime image
@@ -88,7 +88,6 @@ jobs:
     timeout-minutes: 12
     needs: publish
     if: vars.ENABLE_VPS_DEPLOY == 'true'
-    environment: production
     concurrency:
       group: factory-production
       cancel-in-progress: false
@@ -104,8 +103,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v5
-      - name: Stage and roll out the verified image
+      - name: Roll out the verified image
         shell: bash
         run: |
           set -euo pipefail
@@ -113,11 +111,8 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/factory_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          target="$DEPLOY_USER@$DEPLOY_HOST"
           candidate="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          remote="verified-delivery/releases/$candidate"
-          options=(-i ~/.ssh/factory_key -o BatchMode=yes -o StrictHostKeyChecking=yes)
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" "mkdir -p '$remote'"
-          scp "${options[@]}" -P "$DEPLOY_PORT" compose.yaml deploy/release.sh "$target:$remote/"
-          printf '%s' "$REGISTRY_TOKEN" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" \
-            "bash '$remote/release.sh' '$candidate' '$IMAGE' '$GITHUB_ACTOR'"
+          printf '%s' "$REGISTRY_TOKEN" | ssh -T -i ~/.ssh/factory_key \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "release $candidate $IMAGE $GITHUB_ACTOR"
