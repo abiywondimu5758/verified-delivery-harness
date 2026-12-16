@@ -1,0 +1,123 @@
+name: Factory CI/CD
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Go and PostgreSQL checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: factory
+          POSTGRES_DB: factory
+          POSTGRES_PASSWORD: local-integration
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U factory -d factory"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      FACTORY_TEST_DATABASE_URL: postgres://factory:local-integration@127.0.0.1:5432/factory?sslmode=disable
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check formatting and dependencies
+        run: |
+          unformatted="$(gofmt -l ./cmd ./internal)"
+          test -z "$unformatted" || { printf '%s\n' "$unformatted"; exit 1; }
+          go mod verify
+          go vet ./...
+          bash -n deploy/release.sh
+      - name: Run tests with the race detector
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Build the runtime image
+        run: docker build --tag verified-delivery:ci .
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          POSTGRES_PASSWORD=ci-placeholder docker compose config --quiet
+
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          build-args: VERSION=0.1.0-${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    needs: publish
+    if: vars.ENABLE_VPS_DEPLOY == 'true'
+    environment: production
+    concurrency:
+      group: factory-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.VPS_HOST }}
+      DEPLOY_USER: ${{ secrets.VPS_USER }}
+      DEPLOY_PORT: ${{ secrets.VPS_SSH_PORT || '22' }}
+      SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+      IMAGE: ${{ needs.publish.outputs.image }}@${{ needs.publish.outputs.digest }}
+      REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Stage and roll out the verified image
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/factory_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          candidate="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          remote="verified-delivery/releases/$candidate"
+          options=(-i ~/.ssh/factory_key -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" "mkdir -p '$remote'"
+          scp "${options[@]}" -P "$DEPLOY_PORT" compose.yaml deploy/release.sh "$target:$remote/"
+          printf '%s' "$REGISTRY_TOKEN" | ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" \
+            "bash '$remote/release.sh' '$candidate' '$IMAGE' '$GITHUB_ACTOR'"

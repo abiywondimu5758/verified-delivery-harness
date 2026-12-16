@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/factory"
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var version = "0.1.0-dev"
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		res, err := (&http.Client{Timeout: 3 * time.Second}).Get("http://127.0.0.1:" + env("PORT", "8080") + "/healthz")
+		if err != nil {
+			os.Exit(1)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			os.Exit(1)
+		}
+		return
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(logger); err != nil {
+		logger.Error("factory stopped", "reason", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	if os.Getenv("TEST_MODE") != "true" {
+		return errors.New("set TEST_MODE=true for simulated services")
+	}
+	public := strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/")
+	address, err := url.Parse(public)
+	if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
+		address.Path != "" || address.RawQuery != "" || address.Fragment != "" || (address.Port() != "" && address.Port() != "443" && address.Port() != "8443") {
+		return errors.New("PUBLIC_BASE_URL must be an HTTPS origin on port 443 or 8443")
+	}
+	secret, err := wire.DecodeSecret(os.Getenv("SIMHOURS_SIGNING_SECRET"))
+	if err != nil {
+		return err
+	}
+	if os.Getenv("DATABASE_URL") == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	base, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+	startup, done := context.WithTimeout(base, 15*time.Second)
+	defer done()
+	dbConfig, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return errors.New("invalid DATABASE_URL")
+	}
+	dbConfig.MaxConns = 32
+	pool, err := pgxpool.NewWithConfig(startup, dbConfig)
+	if err != nil {
+		return errors.New("database pool setup failed")
+	}
+	defer pool.Close()
+	store := factory.Store{Pool: pool}
+	if err := store.Migrate(startup); err != nil {
+		return fmt.Errorf("database migration failed: %T", err)
+	}
+	client := &http.Client{Timeout: 9 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	models := make([]wire.Model, 0, 2)
+	for _, provider := range []string{"gemini", "groq"} {
+		prefix := strings.ToUpper(provider)
+		name, key := os.Getenv(prefix+"_MODEL"), os.Getenv(prefix+"_API_KEY")
+		if name != "" && key != "" {
+			models = append(models, wire.Model{Provider: provider, Name: name, Key: key, HTTP: client})
+		}
+	}
+	service := &factory.Server{Store: store, WorldHost: env("SIMHOURS_WORLD_HOST", "simhours.10academy.org"),
+		PublicURL: public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
+		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true"}
+	handler := service.Routes()
+	// Leave database capacity for the worker, health checks and durable plans.
+	slots := make(chan struct{}, 10)
+	bounded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" || r.Method != http.MethodPost {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+	server := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: bounded, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 10 * time.Second, WriteTimeout: 115 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	var workers sync.WaitGroup
+	workers.Go(func() { service.Work(base) })
+	workers.Go(func() { service.WorkApprovals(base) })
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	logger.Info("factory listening", "port", env("PORT", "8080"), "version", version, "model_count", len(models))
+	select {
+	case err := <-errCh:
+		cancel()
+		workers.Wait()
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-base.Done():
+		grace, stop := context.WithTimeout(context.Background(), 115*time.Second)
+		defer stop()
+		err := server.Shutdown(grace)
+		workers.Wait()
+		return err
+	}
+	return nil
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}

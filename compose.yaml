@@ -1,0 +1,40 @@
+name: verified-delivery
+services:
+  factory:
+    image: ${FACTORY_IMAGE:-verified-delivery:local}
+    build:
+      context: .
+    env_file: .env
+    environment:
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:${FACTORY_BIND_PORT:-8787}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "factory", "healthcheck"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 120s
+    restart: unless-stopped
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_DB: factory
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factory"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+volumes:
+  data:

@@ -1,0 +1,33 @@
+# Verified Delivery Harness
+
+Go backend for the TRP2 Week 2 interim. The Halden Trail handler receives signed Factory v1 calls, interviews the simulated client, serves tickets against a versioned returns policy, and completes approvals from signed webhooks. Run it on a VPS behind an HTTPS reverse proxy.
+
+## Run locally
+
+1. Copy `.env.example` to `.env` and set a URL-safe PostgreSQL password in both database settings. For an isolated local test, use an unrelated Base64 signing key prefixed with `whsec_`. In Sim Hours, use the endpoint-specific secret issued on registration.
+2. Set `PUBLIC_BASE_URL` to the HTTPS origin that Sim Hours can reach. Configure either or both Gemini and GroqCloud using the corresponding model ID and project API key. Gemini is tried first when both are configured. Model IDs are configuration because provider availability changes.
+3. Run `docker compose up --build -d --wait`. Check `curl -f http://127.0.0.1:8787/healthz`. PostgreSQL stays on the Compose network.
+4. On the VPS, proxy the public HTTPS hostname to the service's loopback port. [Caddy example](deploy/Caddyfile.example)
+5. Register `https://<hostname>/mcp` under My agents → Endpoints as `factory@1.0.0` using HTTPS. Save the signing secret in the VPS `.env`, recreate the backend, run Check health and Check contract, then use the practice contract-check scenario before spending a Halden attempt. [Factory contract](https://simhours.10academy.org/practice/help/factory-contract)
+
+Only send simulated tickets to the service. Set `STOP_MUTATIONS=true` and restart to pause world mutations. Keep the deployment steady during the graded shift. The Sim Hours run is the interim submission. Attach evidence files on later submission pages that accept them.
+
+## GitHub Actions and the VPS
+
+Pull requests and pushes to `main` run formatting, vet, race tests with PostgreSQL, and a runtime image build. The main branch publishes a Linux AMD64 image to GHCR with the commit tag, digest, provenance and SBOM. The production job deploys that digest over SSH, waits for readiness, and restores the prior digest if the new service fails to start. PostgreSQL data stays in the same named volume. This Compose rollout can restart the Go process briefly. Policy versions switch inside the running process.
+
+On the VPS, provision a dedicated deploy user with Docker Compose access and create `~/verified-delivery/.env` with mode 0600. Docker access is privileged, so scope the key to this project. Configure the existing reverse proxy or install one on the assigned public hostname. Configure repository variable `ENABLE_VPS_DEPLOY=true` and production environment secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`, and optionally `VPS_SSH_PORT`. Verify the SSH host key independently before setting it. API keys and the Sim Hours signing secret stay in the VPS environment file. Do not use a personal GitHub token inside the harness. The final product-repository creator needs a GitHub App or dedicated bot identity.
+
+## Verification
+
+```sh
+go vet ./...
+go test -race ./...
+FACTORY_TEST_DATABASE_URL=postgres://factory:password@127.0.0.1:5432/factory?sslmode=disable go test -race ./...
+```
+
+Use a disposable PostgreSQL database for the integration suite. The signed test exercises requests through the HTTP handler and checks concurrently replayed deliveries against stored receipts. The policy suite covers the ten published examples and boundaries including the holiday update.
+
+## Scope
+
+See [design and known gaps](DESIGN.md). The implementation was written for this repository. The deployment workflow follows the image-build, digest and SSH rollout structure inspected in the user's local `vision5-tf` project. No application code or credentials were copied.
