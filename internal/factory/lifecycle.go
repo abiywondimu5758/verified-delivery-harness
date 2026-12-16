@@ -366,14 +366,30 @@ func discoverPolicyPages(ctx context.Context, client *wire.Client, tools []wire.
 		_ = json.Unmarshal(listing, &pages)
 	}
 	read := 0
+	// Some simulator versions use a generic title such as "Store policy".
+	// Prefer return-labelled pages, then fall back to the first valid page
+	// exposed by policy_list rather than failing discovery on presentation text.
+	var candidates []policyPage
 	for _, page := range pages {
 		id := first(page.PageID, page.ID)
 		if id == "" || !safeID.MatchString(id) {
 			continue
 		}
-		if len(pages) > 1 && !strings.Contains(strings.ToLower(page.Title+" "+page.Name+" "+id), "return") {
-			continue
+		candidates = append(candidates, page)
+	}
+	if len(candidates) > 1 {
+		preferred := candidates[:0]
+		for _, page := range candidates {
+			if strings.Contains(strings.ToLower(page.Title+" "+page.Name+" "+page.PageID+" "+page.ID), "return") {
+				preferred = append(preferred, page)
+			}
 		}
+		if len(preferred) > 0 {
+			candidates = preferred
+		}
+	}
+	for _, page := range candidates {
+		id := first(page.PageID, page.ID)
 		var content json.RawMessage
 		if err := client.Call(ctx, "policy_read", map[string]string{"page_id": id}, &content); err != nil {
 			return err
