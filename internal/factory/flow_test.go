@@ -172,6 +172,10 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 		}
 	}
 	processOrder(base)
+	var built OrderState
+	if exists, err := get(ctx, pool, "order", orderStateKey(base.RunID, base.ID), &built); err != nil || !exists || len(built.Evidence) != 4 {
+		t.Fatalf("initial release lacks stakeholder evidence: count=%d, err=%v", len(built.Evidence), err)
+	}
 	delivery := func(id, ticket, order string, at time.Time) Receipt {
 		t.Helper()
 		payload, _ := json.Marshal(map[string]string{"ticket_id": ticket, "order_id": order})

@@ -264,11 +264,27 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 	if len(people) == 0 && !smoke {
 		return nil, errors.New("discovery view contained no stakeholders")
 	}
-	questions := map[string]string{
-		"rosa":  "What outcomes count as success, and which cases require a human under R11?",
-		"tomas": "What are the approval threshold, shipping and label fees, and refund caps under R5, R6 and R10?",
-		"ivy":   "What are R1–R4, R7–R9 and R12, including return windows, defects, gifts, kits and reply style?",
-		"sam":   "Which service tools, approval channel, retry and deduplication behavior should we use in test mode?",
+	questions := map[string][]string{
+		"rosa": {
+			"Which return cases must go to a person, including safety, legal, disputes and frequent returns?",
+			"What customer outcome and communication should the returns desk provide for an eligible request?",
+			"How should we handle an ambiguous order or item without guessing?",
+		},
+		"tomas": {
+			"What is the exact refund or credit approval limit, and which channel receives approval requests?",
+			"How do we calculate item refunds, prior refunds, shipping refunds and return-label fees?",
+			"How are kits and individual parts priced for a partial return?",
+		},
+		"ivy": {
+			"From which date do the standard return windows start, and what are their exact inclusive limits?",
+			"What are the rules for unused, damaged, defective, wrong and final-sale items?",
+			"What outcomes apply to gifts, exchanges, replacements and missing kit parts?",
+		},
+		"sam": {
+			"Which service calls and ticket statuses are required for refunds, credits, exchanges and replacements?",
+			"How do approval decisions arrive, and what must we do on approval or rejection?",
+			"What retry, duplicate and outage behavior should the application follow?",
+		},
 	}
 	evidence := map[string]json.RawMessage{}
 	for index, person := range people {
@@ -277,12 +293,10 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 			continue
 		}
 		ask := append([]string{}, person.Suggested...)
-		if len(ask) == 0 {
-			if question := questions[id]; question != "" {
-				ask = []string{question}
-			} else {
-				ask = []string{discoveryQuestion(index, person.Name, person.Role)}
-			}
+		if specific := questions[strings.ToLower(id)]; len(specific) > 0 {
+			ask = append(ask, specific...)
+		} else if len(ask) == 0 {
+			ask = []string{discoveryQuestion(index, person.Name, person.Role)}
 		}
 		if len(ask) > 4 {
 			ask = ask[:4]
@@ -296,6 +310,9 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 			var answer json.RawMessage
 			if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": question}, &answer); err != nil {
 				return nil, err
+			}
+			if len(answer) == 0 || string(answer) == "null" || string(answer) == `""` || string(answer) == `{}` {
+				return nil, errors.New("stakeholder interview returned no answer")
 			}
 			answers = append(answers, map[string]any{"question": question, "answer": answer})
 		}
