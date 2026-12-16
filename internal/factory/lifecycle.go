@@ -331,8 +331,73 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 		if _, err := serviceTools(list); err != nil {
 			return nil, err
 		}
+		if err := discoverPolicyPages(ctx, client, list, evidence); err != nil {
+			return nil, err
+		}
 	}
 	return evidence, nil
+}
+
+// The public returns policy is a separate source from stakeholder interviews.
+// Read only pages named by policy_list; never guess an unpublished page id.
+func discoverPolicyPages(ctx context.Context, client *wire.Client, tools []wire.Tool, evidence map[string]json.RawMessage) error {
+	hasList, hasRead := false, false
+	for _, tool := range tools {
+		hasList = hasList || tool.Name == "policy_list"
+		hasRead = hasRead || tool.Name == "policy_read"
+	}
+	if !hasList || !hasRead {
+		return errors.New("world did not expose both policy discovery tools")
+	}
+	var listing json.RawMessage
+	if err := client.Call(ctx, "policy_list", map[string]any{}, &listing); err != nil {
+		return err
+	}
+	var envelope struct {
+		Pages    []policyPage `json:"pages"`
+		Policies []policyPage `json:"policies"`
+		Items    []policyPage `json:"items"`
+	}
+	if err := json.Unmarshal(listing, &envelope); err != nil {
+		return errors.New("policy_list returned an unexpected result")
+	}
+	pages := append(append(envelope.Pages, envelope.Policies...), envelope.Items...)
+	if len(pages) == 0 {
+		_ = json.Unmarshal(listing, &pages)
+	}
+	read := 0
+	for _, page := range pages {
+		id := first(page.PageID, page.ID)
+		if id == "" || !safeID.MatchString(id) {
+			continue
+		}
+		if len(pages) > 1 && !strings.Contains(strings.ToLower(page.Title+" "+page.Name+" "+id), "return") {
+			continue
+		}
+		var content json.RawMessage
+		if err := client.Call(ctx, "policy_read", map[string]string{"page_id": id}, &content); err != nil {
+			return err
+		}
+		if len(content) == 0 || string(content) == "null" || string(content) == `{}` {
+			return errors.New("returns policy page was empty")
+		}
+		evidence["policy:"+id] = content
+		read++
+		if read == 2 {
+			break
+		}
+	}
+	if read == 0 {
+		return errors.New("returns policy page was not found")
+	}
+	return nil
+}
+
+type policyPage struct {
+	PageID string `json:"page_id"`
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Name   string `json:"name"`
 }
 
 type discoveryPerson struct {

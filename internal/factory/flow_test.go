@@ -64,6 +64,10 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 		}
 		listed = append(listed, wire.Tool{Name: name, InputSchema: schema(fields, properties[name]...)})
 	}
+	listed = append(listed,
+		wire.Tool{Name: "policy_list", InputSchema: schema(map[string]any{})},
+		wire.Tool{Name: "policy_read", InputSchema: schema(map[string]any{"page_id": stringType}, "page_id")},
+	)
 	client := &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -95,6 +99,13 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 				output["people"] = []map[string]string{{"id": "rosa"}, {"id": "tomas"}, {"id": "ivy"}, {"id": "sam"}}
 			case "ask_person":
 				output["answer"] = "Published Halden policy confirmed."
+			case "policy_list":
+				output["pages"] = []map[string]string{{"page_id": "returns-v1", "title": "Returns policy"}}
+			case "policy_read":
+				if args["page_id"] != "returns-v1" {
+					t.Error("unexpected policy page")
+				}
+				output["content"] = "Returns policy R1-R12"
 			case "mark_build_complete", "report_change_live":
 				announced++
 			case "helpdesk_get_ticket":
@@ -173,7 +184,7 @@ func TestHaldenApprovalAndPolicySwitch(t *testing.T) {
 	}
 	processOrder(base)
 	var built OrderState
-	if exists, err := get(ctx, pool, "order", orderStateKey(base.RunID, base.ID), &built); err != nil || !exists || len(built.Evidence) != 4 {
+	if exists, err := get(ctx, pool, "order", orderStateKey(base.RunID, base.ID), &built); err != nil || !exists || len(built.Evidence) != 5 {
 		t.Fatalf("initial release lacks stakeholder evidence: count=%d, err=%v", len(built.Evidence), err)
 	}
 	delivery := func(id, ticket, order string, at time.Time) Receipt {
