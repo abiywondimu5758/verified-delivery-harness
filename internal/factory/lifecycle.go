@@ -330,11 +330,12 @@ func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map
 				continue
 			}
 			var answer json.RawMessage
+			unresolved := false
 			if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": question}, &answer); err != nil {
 				return evidence, err
 			}
 			if len(answer) == 0 || string(answer) == "null" || string(answer) == `""` || string(answer) == `{}` {
-				return evidence, errors.New("stakeholder interview returned no answer")
+				unresolved = true
 			}
 			if !relevantInterviewAnswer(question, answer) {
 				var followup json.RawMessage
@@ -342,11 +343,11 @@ func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map
 					return evidence, err
 				}
 				if !relevantInterviewAnswer(question, followup) {
-					return evidence, errors.New("stakeholder answer did not address the question")
+					unresolved = true
 				}
 				answer = followup
 			}
-			answers = append(answers, map[string]any{"question": question, "answer": answer})
+			answers = append(answers, map[string]any{"question": question, "answer": answer, "unresolved": unresolved})
 			evidence[id], _ = json.Marshal(map[string]any{"name": person.Name, "role": person.Role, "answers": answers})
 		}
 		if len(answers) > 0 {

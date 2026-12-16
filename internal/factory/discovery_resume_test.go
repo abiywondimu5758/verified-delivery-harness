@@ -91,6 +91,38 @@ func TestDiscoveryDoesNotDropLaterPolicyQuestions(t *testing.T) {
 	}
 }
 
+func TestUnansweredInterviewContinuesAndIsCheckpointed(t *testing.T) {
+	calls := 0
+	client := &wire.Client{URL: "https://simhours.example/mcp", AllowedHost: "simhours.example", HTTP: &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
+		var incoming wire.Request
+		_ = json.NewDecoder(req.Body).Decode(&incoming)
+		var call wire.Call
+		_ = json.Unmarshal(incoming.Params, &call)
+		var result any
+		if call.Name == "view" {
+			result = map[string]any{"people": []map[string]any{{"id": "guest", "suggested_questions": []string{"unanswerable", "next question"}}}}
+		} else {
+			calls++
+			result = map[string]string{"reply": "Ask me about success or what comes to a person."}
+		}
+		return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"structuredContent": result}}), nil
+	})}}
+	evidence, err := discover(context.Background(), client, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 4 {
+		t.Fatalf("did not continue to second question: %d", calls)
+	}
+	if !strings.Contains(string(evidence["guest"]), `"unresolved":true`) {
+		t.Fatal("unresolved answer not recorded")
+	}
+	_, err = discover(context.Background(), client, true, evidence)
+	if err != nil || calls != 4 {
+		t.Fatalf("retried unresolved interview: %v calls=%d", err, calls)
+	}
+}
+
 func TestGenericInterviewFollowup(t *testing.T) {
 	if relevantInterviewAnswer("What is the R12 kit part refund formula?", json.RawMessage(`{"reply":"R6 Cap. Never exceed the amount paid."}`)) {
 		t.Fatal("wrong-clause answer accepted")
