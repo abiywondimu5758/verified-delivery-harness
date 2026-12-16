@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -196,7 +197,17 @@ func (c *Client) request(ctx context.Context, method string, params any, out any
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return errors.New("world request failed")
+		kind := "connection"
+		var networkError net.Error
+		var dnsError *net.DNSError
+		if errors.Is(err, context.Canceled) {
+			kind = "canceled"
+		} else if errors.As(err, &dnsError) {
+			kind = "dns"
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkError) && networkError.Timeout() {
+			kind = "timeout"
+		}
+		return fmt.Errorf("world request failed (%s)", kind)
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {

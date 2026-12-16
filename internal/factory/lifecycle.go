@@ -206,7 +206,7 @@ func (s *Server) advance(ctx context.Context, tx pgx.Tx, state *OrderState) erro
 			return errors.New("client is outside the interim harness scope")
 		}
 		product = Product{World: order.World, RunID: order.RunID, Version: "1.0.0", Smoke: smoke}
-		state.Evidence, err = discover(ctx, client, smoke)
+		state.Evidence, err = discover(ctx, client, smoke, state.Evidence)
 		if err != nil {
 			return err
 		}
@@ -241,7 +241,10 @@ func knownHolidayChange(change string) bool {
 	return true
 }
 
-func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]json.RawMessage, error) {
+func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if evidence == nil {
+		evidence = map[string]json.RawMessage{}
+	}
 	var view struct {
 		People       []discoveryPerson `json:"people"`
 		Stakeholders []discoveryPerson `json:"stakeholders"`
@@ -253,7 +256,7 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 		} `json:"data"`
 	}
 	if err := client.Call(ctx, "view", map[string]any{}, &view); err != nil {
-		return nil, err
+		return evidence, err
 	}
 	people := append([]discoveryPerson{}, view.People...)
 	people = append(people, view.Stakeholders...)
@@ -262,77 +265,101 @@ func discover(ctx context.Context, client *wire.Client, smoke bool) (map[string]
 	people = append(people, view.Data.Stakeholders...)
 	people = append(people, view.Data.Personas...)
 	if len(people) == 0 && !smoke {
-		return nil, errors.New("discovery view contained no stakeholders")
+		return evidence, errors.New("discovery view contained no stakeholders")
 	}
 	questions := map[string][]string{
 		"rosa": {
 			"Which return cases must go to a person, including safety, legal, disputes and frequent returns?",
-			"What customer outcome and communication should the returns desk provide for an eligible request?",
+			"How do you measure success?",
 			"How should we handle an ambiguous order or item without guessing?",
 		},
 		"tomas": {
 			"What is the exact refund or credit approval limit, and which channel receives approval requests?",
-			"How do we calculate item refunds, prior refunds, shipping refunds and return-label fees?",
-			"How are kits and individual parts priced for a partial return?",
+			"What does R5 say about shipping?",
+			"What is the R12 kit part refund formula?",
 		},
 		"ivy": {
-			"From which date do the standard return windows start, and what are their exact inclusive limits?",
-			"What are the rules for unused, damaged, defective, wrong and final-sale items?",
-			"What outcomes apply to gifts, exchanges, replacements and missing kit parts?",
+			"What is the R1 return window?",
+			"What does R3 say about defects?",
+			"What does R8 say about gifts?",
 		},
 		"sam": {
-			"Which service calls and ticket statuses are required for refunds, credits, exchanges and replacements?",
-			"How do approval decisions arrive, and what must we do on approval or rejection?",
-			"What retry, duplicate and outage behavior should the application follow?",
+			"What errors should we expect?",
+			"Which channel receives approval requests?",
+			"How should we retry failed requests?",
 		},
 	}
-	evidence := map[string]json.RawMessage{}
 	for index, person := range people {
 		id := first(person.ID, person.PersonaID, person.Slug)
 		if id == "" {
 			continue
 		}
-		ask := append([]string{}, person.Suggested...)
+		ask := []string{}
 		if specific := questions[strings.ToLower(id)]; len(specific) > 0 {
 			ask = append(ask, specific...)
-		} else if len(ask) == 0 {
-			ask = []string{discoveryQuestion(index, person.Name, person.Role)}
+		} else {
+			ask = append(ask, person.Suggested...)
+			if len(ask) == 0 {
+				ask = []string{discoveryQuestion(index, person.Name, person.Role)}
+			}
 		}
 		if len(ask) > 4 {
 			ask = ask[:4]
 		}
 		answers := make([]map[string]any, 0, len(ask))
+		var previous struct {
+			Answers []map[string]any `json:"answers"`
+		}
+		_ = json.Unmarshal(evidence[id], &previous)
+		answers = append(answers, previous.Answers...)
+		completed := map[string]bool{}
+		for _, item := range answers {
+			if q, ok := item["question"].(string); ok {
+				completed[q] = true
+			}
+		}
 		for _, question := range uniqueStrings(ask) {
 			question = strings.TrimSpace(question)
-			if question == "" {
+			if question == "" || completed[question] {
 				continue
 			}
 			var answer json.RawMessage
 			if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": question}, &answer); err != nil {
-				return nil, err
+				return evidence, err
 			}
 			if len(answer) == 0 || string(answer) == "null" || string(answer) == `""` || string(answer) == `{}` {
-				return nil, errors.New("stakeholder interview returned no answer")
+				return evidence, errors.New("stakeholder interview returned no answer")
+			}
+			if !relevantInterviewAnswer(question, answer) {
+				var followup json.RawMessage
+				if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": focusedFollowup(question)}, &followup); err != nil {
+					return evidence, err
+				}
+				if !relevantInterviewAnswer(question, followup) {
+					return evidence, errors.New("stakeholder answer did not address the question")
+				}
+				answer = followup
 			}
 			answers = append(answers, map[string]any{"question": question, "answer": answer})
+			evidence[id], _ = json.Marshal(map[string]any{"name": person.Name, "role": person.Role, "answers": answers})
 		}
 		if len(answers) > 0 {
 			evidence[id], _ = json.Marshal(map[string]any{"name": person.Name, "role": person.Role, "answers": answers})
 		}
 	}
 	if !smoke && len(evidence) == 0 {
-		return nil, errors.New("discovery returned no interview evidence")
+		return evidence, errors.New("discovery returned no interview evidence")
 	}
 	if !smoke {
 		list, err := client.Tools(ctx)
 		if err != nil {
-			return nil, err
+			return evidence, err
 		}
 		if _, err := serviceTools(list); err != nil {
-			return nil, err
+			return evidence, err
 		}
 		if err := discoverPolicyPages(ctx, client, list, evidence); err != nil {
-			return nil, err
+			return evidence, err
 		}
 	}
 	return evidence, nil
@@ -391,6 +418,10 @@ func discoverPolicyPages(ctx context.Context, client *wire.Client, tools []wire.
 	for _, page := range candidates {
 		id := first(page.PageID, page.ID)
 		var content json.RawMessage
+		if len(evidence["policy:"+id]) > 0 {
+			read++
+			continue
+		}
 		if err := client.Call(ctx, "policy_read", map[string]string{"page_id": id}, &content); err != nil {
 			return err
 		}

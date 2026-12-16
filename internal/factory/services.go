@@ -91,7 +91,7 @@ func (s services) call(ctx context.Context, name string, candidates arguments, o
 		if err == nil {
 			return nil
 		}
-		if !strings.Contains(err.Error(), "HTTP 503") && !strings.Contains(err.Error(), "request failed") {
+		if !strings.Contains(err.Error(), "HTTP 503") && !strings.Contains(err.Error(), "request failed") && !strings.Contains(err.Error(), "service_unavailable") {
 			return err
 		}
 		timer := time.NewTimer(time.Duration(1<<attempt) * time.Second)
