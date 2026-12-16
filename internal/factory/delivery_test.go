@@ -38,3 +38,31 @@ func TestExtractFallsBackWithoutModels(t *testing.T) {
 		t.Fatalf("unexpected fallback facts: %+v", facts)
 	}
 }
+
+func TestExchangeTargetExtractionAndNoGuessing(t *testing.T) {
+	for _, tt := range []struct{ text, want string }{
+		{"Unused trail shirt, exchange for trail-shirt-blue", "trail-shirt-blue"},
+		{"Unused trail shirt, exchange please. Target SKU: trail-shirt-large", "trail-shirt-large"},
+		{"Unused trail shirt, exchange for another size", ""},
+	} {
+		got := extractDeterministic(tt.text)
+		if got.ExchangeItem != tt.want {
+			t.Errorf("%q target=%q want=%q", tt.text, got.ExchangeItem, tt.want)
+		}
+	}
+}
+
+func TestPartDescriptionMatching(t *testing.T) {
+	for _, tt := range []struct {
+		input, label string
+		want         bool
+	}{
+		{"tent stakes", "stakes", true}, {"tent-stakes", "Stakes", true},
+		{"tent stakes", "stake bag", false}, {"tent stakes", "tent poles", false},
+		{"", "stakes", false},
+	} {
+		if got := partLabelMatch(tt.input, tt.label); got != tt.want {
+			t.Errorf("%q vs %q=%v", tt.input, tt.label, got)
+		}
+	}
+}

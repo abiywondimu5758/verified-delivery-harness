@@ -192,7 +192,16 @@ func (s *Server) makePlan(ctx context.Context, svc services, product Product, de
 	var matches []halden.Line
 	item := strings.TrimSpace(facts.Item)
 	for _, row := range info.LineItems {
-		if len(info.LineItems) == 1 || labelMatch(item, row.Name, row.SKU, row.ID) {
+		if row.ID == "SHIP" {
+			continue
+		}
+		matchedPart := false
+		for _, part := range row.Parts {
+			if partLabelMatch(facts.Part, part.Name, part.SKU, part.ID) {
+				matchedPart = true
+			}
+		}
+		if len(info.LineItems) == 1 || labelMatch(item, row.Name, row.SKU, row.ID) || matchedPart {
 			matches = append(matches, row.Line)
 		}
 	}
@@ -201,13 +210,15 @@ func (s *Server) makePlan(ctx context.Context, svc services, product Product, de
 		line = matches[0]
 	}
 	if facts.Part != "" {
+		partMatches := 0
 		for _, part := range line.Parts {
-			if labelMatch(facts.Part, part.Name, part.SKU, part.ID) {
+			if partLabelMatch(facts.Part, part.Name, part.SKU, part.ID) {
 				work.Part = part.ID
-				break
+				partMatches++
 			}
 		}
-		if work.Part == "" {
+		if partMatches != 1 {
+			work.Part = ""
 			line = halden.Line{}
 		}
 	}
@@ -262,8 +273,9 @@ func (s *Server) extract(ctx context.Context, message string) (halden.Facts, err
 }
 
 var (
-	orderPattern  = regexp.MustCompile(`(?i)\border\s*(?:number|no\.?|id)?\s*[:#-]?\s*([a-z0-9][a-z0-9_-]{2,})`)
-	quotedPattern = regexp.MustCompile(`['"]([^'"]{2,80})['"]`)
+	orderPattern       = regexp.MustCompile(`(?i)\border\s*(?:number|no\.?|id)?\s*[:#-]?\s*([a-z0-9][a-z0-9_-]{2,})`)
+	quotedPattern      = regexp.MustCompile(`['"]([^'"]{2,80})['"]`)
+	exchangeSKUPattern = regexp.MustCompile(`(?i)\b(?:sku\s*[:#]?\s*|(?:exchange|swap)\s+(?:it\s+)?(?:for|to)\s+)([a-z0-9]+(?:[-_][a-z0-9]+)+)\b`)
 )
 
 func normalizeFacts(facts halden.Facts) halden.Facts {
@@ -359,7 +371,29 @@ func extractDeterministic(message string) halden.Facts {
 			facts.Item = strings.TrimSpace(matches[1])
 		}
 	}
+	if facts.Intent == "exchange" {
+		if match := exchangeSKUPattern.FindStringSubmatch(message); len(match) == 2 {
+			facts.ExchangeItem = match[1]
+		}
+	}
 	return facts
+}
+
+func partLabelMatch(input string, labels ...string) bool {
+	if labelMatch(input, labels...) {
+		return true
+	}
+	normalized := func(s string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }), " ")
+	}
+	text := " " + normalized(input) + " "
+	for _, label := range labels {
+		word := normalized(label)
+		if len(word) >= 4 && strings.Contains(text, " "+word+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 func containsAny(text string, fragments ...string) bool {
