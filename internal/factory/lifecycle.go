@@ -198,13 +198,28 @@ func (s *Server) advance(ctx context.Context, tx pgx.Tx, state *OrderState) erro
 	if err != nil {
 		return err
 	}
+	name := strings.ToLower(order.Client)
+	smoke := strings.Contains(name, "contract check") || strings.Contains(name, "contract-check")
+	if (order.Kind == "new_product" && !smoke && !strings.Contains(name, "halden")) || (order.Kind == "change" && product.Generated != nil) {
+		if !s.GeneratedProducts {
+			return errors.New("generated products are not enabled: verification required")
+		}
+		if order.Kind == "change" && (!found || product.RunID != order.RunID) {
+			return errInFlight
+		}
+		product, err = s.buildGeneric(ctx, tx, state, client, product)
+		if err != nil {
+			return err
+		}
+		if err := putProduct(ctx, tx, order.ProductID, product); err != nil {
+			return err
+		}
+		state.State, state.Release = "deploying", product.Version
+		return nil
+	}
 	if order.Kind == "new_product" {
 		name := strings.ToLower(order.Client)
 		smoke := strings.Contains(name, "contract check") || strings.Contains(name, "contract-check")
-		if !smoke && !strings.Contains(name, "halden") {
-			state.State = "failed"
-			return errors.New("client is outside the interim harness scope")
-		}
 		product = Product{World: order.World, RunID: order.RunID, Version: "1.0.0", Smoke: smoke}
 		state.Evidence, err = discover(ctx, client, smoke, state.Evidence)
 		if err != nil {
@@ -496,11 +511,24 @@ func discoveryQuestion(index int, name, role string) string {
 }
 
 func (s *Server) announceRelease(ctx context.Context, client *wire.Client, state OrderState) error {
+	var generated Product
+	_, err := get(ctx, s.Store.Pool, "product", productStateKey(state.Order.RunID, state.Order.ProductID), &generated)
+	if err != nil {
+		return err
+	}
 	if state.Order.Kind == "change" {
-		return client.Call(ctx, "report_change_live", map[string]string{"order_id": state.Order.ID, "version": state.Release}, nil)
+		change := map[string]string{"order_id": state.Order.ID, "version": state.Release}
+		if generated.Generated != nil {
+			change["commit_sha"] = generated.Generated.Commit
+		}
+		return client.Call(ctx, "report_change_live", change, nil)
 	}
 	release := map[string]any{"product_id": state.Order.ProductID, "version": state.Release,
 		"notes": "Interim delivery handler with versioned policy and durable receipts"}
+	if generated.Generated != nil {
+		release["commit_sha"] = generated.Generated.Commit
+		release["notes"] = "Generated interpreted application; examiner gate passed; local product repository recorded"
+	}
 	if !s.RelayMode {
 		release["webhook_url"] = s.PublicURL + "/hooks/" + url.PathEscape(state.Order.ProductID)
 		release["endpoints"] = map[string]string{"health": s.PublicURL + "/healthz"}

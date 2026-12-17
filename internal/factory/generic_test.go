@@ -1,0 +1,182 @@
+package factory
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/product"
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
+	database := os.Getenv("FACTORY_TEST_DATABASE_URL")
+	if database == "" {
+		t.Skip("FACTORY_TEST_DATABASE_URL is unset")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var program product.Program
+	if err := json.Unmarshal([]byte(`{"workflows":{"schedule.daily":[{"id":"send","tool":"report_send","args":{"date":{"$ref":"input.virtual_now"}}},{"id":"done","return":{"status":"handled","summary":"Sent"}}]}}`), &program); err != nil {
+		t.Fatal(err)
+	}
+	cases := []product.Case{}
+	for _, date := range []string{"2026-12-17T00:00:00Z", "2026-12-18T00:00:00Z", "2026-12-19T00:00:00Z"} {
+		cases = append(cases, product.Case{Name: date, Kind: "schedule.daily", Input: map[string]any{"virtual_now": date}, Calls: []product.ExpectedCall{{Tool: "report_send", Args: map[string]any{"date": date}, Result: map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Sent"}})
+	}
+	modelCalls, worldEffects, announcements := 0, 0, 0
+	breakBuild := false
+	httpClient := &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "simhours.example" {
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				return nil, err
+			}
+			raw, _ := json.Marshal(body)
+			if strings.Contains(string(raw), "must-never-leave-world") {
+				t.Fatal("world credential leaked to model")
+			}
+			modelCalls++
+			var answer any = map[string]any{"program": program}
+			if breakBuild && modelCalls%2 == 0 {
+				data, _ := json.Marshal(program)
+				var broken product.Program
+				_ = json.Unmarshal(data, &broken)
+				broken.Workflows["schedule.daily"][1].Return = map[string]any{"status": "rejected", "summary": "Incorrect release"}
+				answer = map[string]any{"program": broken}
+			}
+			if modelCalls%2 == 1 {
+				answer = map[string]any{"cases": cases}
+			} else if strings.Contains(string(raw), "approval boundary") {
+				t.Fatal("examiner cases leaked to builder")
+			}
+			content, _ := json.Marshal(answer)
+			return mockResponse(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}}), nil
+		}
+		var request wire.Request
+		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		var result any = map[string]any{}
+		switch request.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-06-18"}
+		case "tools/list":
+			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []wire.Tool{{Name: "report_send", InputSchema: schema(map[string]any{"date": stringType, "idempotency_key": stringType}, "date")}}}}), nil
+		case "tools/call":
+			var call wire.Call
+			_ = json.Unmarshal(request.Params, &call)
+			switch call.Name {
+			case "view":
+				result = map[string]any{"brief": "Send daily reports", "people": []map[string]any{{"id": "operations"}}, "world": map[string]any{"factory_token": "must-never-leave-world"}}
+			case "ask_person":
+				result = map[string]any{"reply": "schedule.daily provides virtual_now; call report_send with that date. Return handled and summary Sent. No financial actions."}
+			case "mark_build_complete", "report_change_live":
+				announcements++
+				result = map[string]any{"ok": true}
+			case "report_send":
+				worldEffects++
+				result = map[string]any{"sent": true}
+			default:
+				t.Fatalf("unexpected world tool %s", call.Name)
+			}
+		}
+		return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"structuredContent": result}}), nil
+	})}
+	s := &Server{Store: Store{Pool: pool}, WorldHost: "simhours.example", Client: httpClient, Models: []wire.Model{{Provider: "gemini", Name: "fixture", Key: "fixture", HTTP: httpClient}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), GeneratedProducts: true, ProductRoot: t.TempDir(), RelayMode: true}
+	if err := s.Store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := fmt.Sprintf("generic-audit-%d", time.Now().UnixNano())
+	state := OrderState{Order: Order{ID: "new", RunID: run, ProductID: "product-" + run, Client: "Synthetic Daily Reports", Kind: "new_product", Text: "Send daily reports", World: World{URL: "https://simhours.example/mcp", FactoryToken: "must-never-leave-world", AppToken: "fixture", Expires: time.Now().Add(time.Hour)}}}
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			state.Order.ID = fmt.Sprintf("change-%d", i)
+			state.Order.Kind = "change"
+			state.Order.Text = "Continue daily reports under this confirmed revision"
+			state.State = "queued"
+		}
+		err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.State != "deploying" {
+			t.Fatal("gate did not stage release", state.State)
+		}
+		if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) }); err != nil {
+			t.Fatal(err)
+		}
+		if state.State != "live" {
+			t.Fatal("release not live")
+		}
+	}
+	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 6 {
+		t.Fatal("change lifecycle", state.Release, announcements, modelCalls)
+	}
+	args, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-1", Kind: "schedule.daily", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
+	for i := 0; i < 2; i++ {
+		if _, err := s.call(ctx, fmt.Sprintf("message-%d", i), wire.Call{Name: "deliver", Arguments: args}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if worldEffects != 1 {
+		t.Fatal("duplicate delivery executed twice", worldEffects)
+	}
+	if err := s.Store.SetRunPaused(ctx, run, true); err != nil {
+		t.Fatal(err)
+	}
+	newArgs, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-paused", Kind: "schedule.daily", Now: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
+	if _, err := s.call(ctx, "paused-message", wire.Call{Name: "deliver", Arguments: newArgs}); err == nil {
+		t.Fatal("paused run executed work")
+	}
+	if worldEffects != 1 {
+		t.Fatal("pause happened after side effect")
+	}
+	if _, err := s.call(ctx, "paused-replay", wire.Call{Name: "deliver", Arguments: args}); err != nil {
+		t.Fatal("pause prevented replay of completed receipt", err)
+	}
+	if err := s.Store.SetRunPaused(ctx, run, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
+		c, err := runControl(ctx, tx, run)
+		if err != nil {
+			return err
+		}
+		c.MaxEffects = c.Effects
+		return put(ctx, tx, "run-control", run, c)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.call(ctx, "budget-message", wire.Call{Name: "deliver", Arguments: newArgs}); err == nil {
+		t.Fatal("exhausted effect budget executed work")
+	}
+	if worldEffects != 1 {
+		t.Fatal("budget checked after effect")
+	}
+	breakBuild = true
+	state.Order.ID = "bad-change"
+	state.State = "queued"
+	if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) }); err == nil {
+		t.Fatal("released a candidate that failed examiner checks")
+	}
+	var live Product
+	found, err := get(ctx, pool, "product", productStateKey(run, state.Order.ProductID), &live)
+	if err != nil || !found || live.Version != "1.2.0" || announcements != 3 {
+		t.Fatal("failed gate changed live product", live.Version, announcements, err)
+	}
+}

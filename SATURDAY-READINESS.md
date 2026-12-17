@@ -1,5 +1,7 @@
 # Saturday readiness audit — 2026-12-17
 
+Historical audit. See GENERATED-PRODUCT-STATUS.md for the subsequent experimental implementation and its current verification limits.
+
 Status: NOT READY for an unknown client. Contract compatibility is confirmed by the user's Sim Hours result; business readiness is not.
 
 ## Evidence and baseline

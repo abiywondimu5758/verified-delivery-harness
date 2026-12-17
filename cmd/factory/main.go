@@ -24,6 +24,20 @@ import (
 var version = "0.1.0-dev"
 
 func main() {
+	if len(os.Args) == 3 && (os.Args[1] == "pause-run" || os.Args[1] == "resume-run") {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+		if err != nil {
+			os.Exit(1)
+		}
+		defer pool.Close()
+		if err := (factory.Store{Pool: pool}).SetRunPaused(ctx, os.Args[2], os.Args[1] == "pause-run"); err != nil {
+			fmt.Fprintln(os.Stderr, "run control failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
 		res, err := (&http.Client{Timeout: 3 * time.Second}).Get("http://127.0.0.1:" + env("PORT", "8080") + "/healthz")
 		if err != nil {
@@ -97,8 +111,9 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	service := &factory.Server{Store: store, WorldHost: env("SIMHOURS_WORLD_HOST", "simhours.10academy.org"),
-		PublicURL: public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
-		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode}
+		ProductRoot: env("PRODUCT_REPOSITORY_ROOT", "/var/lib/factory/products"),
+		PublicURL:   public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
+		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode, GeneratedProducts: os.Getenv("ENABLE_GENERATED_PRODUCTS") == "true"}
 	handler := service.Routes()
 	// Leave database capacity for the worker, health checks and durable plans.
 	slots := make(chan struct{}, 10)

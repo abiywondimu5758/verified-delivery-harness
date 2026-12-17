@@ -7,6 +7,8 @@ services:
     env_file: .env
     environment:
       PORT: "8080"
+    volumes:
+      - products:/var/lib/factory/products
     ports:
       - "127.0.0.1:${FACTORY_BIND_PORT:-8787}:8080"
     depends_on:
@@ -38,3 +40,4 @@ services:
     restart: unless-stopped
 volumes:
   data:
+  products:

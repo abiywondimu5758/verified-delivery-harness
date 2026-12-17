@@ -55,6 +55,8 @@ type Product struct {
 	RunID, Version, PreviousVersion string
 	HolidayFrom                     time.Time
 	Smoke                           bool
+	Generation                      int
+	Generated                       *generatedProduct `json:",omitempty"`
 }
 
 var stringType = map[string]string{"type": "string"}

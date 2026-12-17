@@ -16,18 +16,19 @@ import (
 // Item is the envelope returned by endpoint_inbox_next. Payload is kept raw so
 // the factory layer can apply the same decoding and validation as HTTPS calls.
 type Item struct {
-	MessageID string          `json:"message_id"`
-	Kind      string          `json:"kind"`
-	RunID     string          `json:"run_id,omitempty"`
-	ProductID string          `json:"product_id,omitempty"`
-	WebhookID string          `json:"webhook_id,omitempty"`
-	Type      string          `json:"type,omitempty"`
-	Data      json.RawMessage `json:"data,omitempty"`
-	Payload   json.RawMessage `json:"payload"`
-	Tool      string          `json:"tool,omitempty"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Args      json.RawMessage `json:"args,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
+	MessageID  string          `json:"message_id"`
+	Kind       string          `json:"kind"`
+	RunID      string          `json:"run_id,omitempty"`
+	ProductID  string          `json:"product_id,omitempty"`
+	WebhookID  string          `json:"webhook_id,omitempty"`
+	Type       string          `json:"type,omitempty"`
+	Data       json.RawMessage `json:"data,omitempty"`
+	Payload    json.RawMessage `json:"payload"`
+	Tool       string          `json:"tool,omitempty"`
+	Arguments  json.RawMessage `json:"arguments,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	Input      json.RawMessage `json:"input,omitempty"`
+	VirtualNow time.Time       `json:"virtual_now,omitempty"`
 }
 
 type API interface {

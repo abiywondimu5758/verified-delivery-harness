@@ -34,6 +34,9 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 		// repeated contract-check calls collide with an empty webhook key.
 		return s.call(ctx, item.MessageID, call)
 	case "webhook":
+		if handled, out, err := s.generatedWebhook(ctx, item); handled || err != nil {
+			return out, err
+		}
 		if item.Type != "approval.decided" {
 			return map[string]any{"ok": true}, nil
 		}

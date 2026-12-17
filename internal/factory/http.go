@@ -25,6 +25,8 @@ type Server struct {
 	Log                                    *slog.Logger
 	StopMutations                          bool
 	RelayMode                              bool
+	GeneratedProducts                      bool
+	ProductRoot                            string
 }
 
 var (

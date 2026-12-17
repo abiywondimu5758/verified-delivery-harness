@@ -63,6 +63,19 @@ func (s *Server) deliver(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (R
 	if delivery.Now.IsZero() {
 		return receipt, errInvalid
 	}
+	if product.Generated != nil {
+		if _, err := runControl(ctx, tx, runID); err != nil {
+			return receipt, err
+		}
+		if s.StopMutations || !product.World.Expires.After(time.Now()) {
+			return receipt, errInFlight
+		}
+		receipt, err = s.deliverGeneric(ctx, tx, product, delivery)
+		if err != nil {
+			return receipt, err
+		}
+		return receipt, put(ctx, tx, "delivery", requestKey, receipt)
+	}
 	if delivery.Kind != "ticket.created" {
 		return receipt, put(ctx, tx, "delivery", requestKey, receipt)
 	}
