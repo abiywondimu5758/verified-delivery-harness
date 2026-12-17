@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
@@ -92,27 +93,51 @@ func (c Client) Reply(ctx context.Context, id string, output any, callErr error)
 // before dispatch, so a process crash after acknowledgement is observable and
 // cannot silently double-claim work.
 func Run(ctx context.Context, api API, dispatch func(context.Context, Item) (any, error)) error {
+	return RunConcurrent(ctx, api, dispatch, 1)
+}
+
+// RunConcurrent uses one inbox poll and a bounded number of handlers. Capacity
+// is acquired before fetching/claiming work, so acknowledged calls never sit
+// in an unbounded local queue. The caller cancels ctx to drain on shutdown.
+func RunConcurrent(ctx context.Context, api API, dispatch func(context.Context, Item) (any, error), concurrency int) error {
+	if concurrency < 1 || concurrency > 16 {
+		return errors.New("relay concurrency must be between 1 and 16")
+	}
+	var active sync.WaitGroup
+	defer active.Wait()
+	slots := make(chan struct{}, concurrency)
 	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		item, err := api.Next(ctx, 25)
 		if err != nil {
+			<-slots
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return fmt.Errorf("relay inbox: %w", err)
 		}
 		if item.MessageID == "" {
+			<-slots
 			continue
 		}
 		if err := api.Ack(ctx, item.MessageID); err != nil {
+			<-slots
 			return fmt.Errorf("relay ack: %w", err)
 		}
-		output, dispatchErr := dispatch(ctx, item)
-		if err := api.Reply(ctx, item.MessageID, output, dispatchErr); err != nil {
-			// A malformed/unsupported individual reply must not kill the poller;
-			// otherwise every later request becomes a timeout until the container
-			// restarts. The item is already acknowledged, so log and continue.
-			continue
-		}
+		active.Add(1)
+		go func(item Item) {
+			defer active.Done()
+			defer func() { <-slots }()
+			callCtx, cancel := context.WithTimeout(ctx, 110*time.Second)
+			output, dispatchErr := dispatch(callCtx, item)
+			cancel()
+			// A rejected individual reply must not stop other deliveries.
+			_ = api.Reply(ctx, item.MessageID, output, dispatchErr)
+		}(item)
 	}
 }
 

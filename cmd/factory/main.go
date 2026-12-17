@@ -139,7 +139,7 @@ func run(logger *slog.Logger) error {
 				}
 				return out, err
 			}
-			if err := relay.Run(base, rc, dispatch); err != nil && base.Err() == nil {
+			if err := relay.RunConcurrent(base, rc, dispatch, 8); err != nil && base.Err() == nil {
 				logger.Error("relay stopped", "reason", err.Error())
 				cancel()
 			}

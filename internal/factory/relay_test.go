@@ -30,3 +30,16 @@ func TestRelayCallNativeArgsEnvelope(t *testing.T) {
 		t.Fatalf("native args relay call = %#v, %v", call, err)
 	}
 }
+
+func TestRelayCallRejectsAmbiguousOrMalformedArguments(t *testing.T) {
+	for _, item := range []relay.Item{
+		{Tool: "deliver"},
+		{Tool: "deliver", Args: json.RawMessage(`[]`)},
+		{Tool: "deliver", Args: json.RawMessage(`null`)},
+		{Tool: "deliver", Args: json.RawMessage(`{"request_id":"one"}`), Arguments: json.RawMessage(`{"request_id":"two"}`)},
+	} {
+		if _, _, err := relayCall(item); err == nil {
+			t.Fatalf("accepted ambiguous or malformed item: %#v", item)
+		}
+	}
+}

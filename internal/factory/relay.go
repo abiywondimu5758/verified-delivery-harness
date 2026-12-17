@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,10 +53,50 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 		}
 		productID := item.ProductID
 		if productID == "" {
-			productID = item.RunID
+			// run_id identifies a run, not a product. Resolve only a unique
+			// product actually registered for that run; never guess an identity.
+			rows, err := s.Store.Pool.Query(ctx, `SELECT DISTINCT value->'order'->>'product_id'
+ FROM factory_state WHERE namespace='order' AND value->'order'->>'run_id'=$1
+ AND value->'order'->>'kind'='new_product'`, item.RunID)
+			if err != nil {
+				return nil, err
+			}
+			var products []string
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				products = append(products, id)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return nil, err
+			}
+			if len(products) != 1 || !safeID.MatchString(products[0]) {
+				return nil, errors.New("relay webhook product mapping is not unique")
+			}
+			productID = products[0]
+		}
+		var product Product
+		found, err := get(ctx, s.Store.Pool, "product", productStateKey(item.RunID, productID), &product)
+		if err != nil {
+			return nil, err
+		}
+		if !found || product.RunID != item.RunID {
+			return nil, errors.New("relay webhook product does not belong to run")
 		}
 		id := key(item.RunID, productID, data.ID)
-		message := key(item.RunID, productID, item.WebhookID)
+		eventID := item.WebhookID
+		if eventID == "" {
+			eventID = item.MessageID
+		}
+		if eventID == "" {
+			return nil, errors.New("relay webhook missing message identity")
+		}
+		message := key(item.RunID, productID, eventID)
 		queued := approvalEvent{Product: productID, RunID: item.RunID, Event: event{Type: item.Type}}
 		queued.Event.Data.ID, queued.Event.Data.Amount, queued.Event.Data.Decision = data.ID, data.Amount, data.Decision
 		if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
@@ -95,15 +136,23 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 // boundary instead of being guessed in the business logic.
 func relayCall(item relay.Item) (string, wire.Call, error) {
 	if item.Tool != "" {
-		args := item.Arguments
-		if len(args) == 0 {
-			args = item.Args
+		var args json.RawMessage
+		for _, candidate := range []json.RawMessage{item.Arguments, item.Args, item.Input, item.Payload} {
+			if len(candidate) == 0 || bytes.Equal(bytes.TrimSpace(candidate), []byte("null")) {
+				continue
+			}
+			var object map[string]json.RawMessage
+			if json.Unmarshal(candidate, &object) != nil || object == nil {
+				return "", wire.Call{}, errors.New("relay arguments must be an object")
+			}
+			canonical, _ := json.Marshal(object)
+			if args != nil && !bytes.Equal(args, canonical) {
+				return "", wire.Call{}, errors.New("conflicting relay argument fields")
+			}
+			args = canonical
 		}
-		if len(args) == 0 {
-			args = item.Input
-		}
-		if len(args) == 0 {
-			args = item.Payload
+		if args == nil {
+			return "", wire.Call{}, errors.New("relay call missing arguments")
 		}
 		return "tools/call", wire.Call{Name: item.Tool, Arguments: args}, nil
 	}
