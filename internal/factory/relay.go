@@ -36,7 +36,9 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 		if json.Unmarshal(req.Params, &call) != nil {
 			return nil, errors.New("invalid relay tool call")
 		}
-		return s.call(ctx, "", call)
+		// Use the relay message as the correlation/idempotency key. Without it,
+		// repeated contract-check calls collide with an empty webhook key.
+		return s.call(ctx, item.MessageID, call)
 	case "webhook":
 		if item.Type != "approval.decided" {
 			return map[string]any{"ok": true}, nil
