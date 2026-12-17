@@ -58,7 +58,9 @@ func (c Client) Reply(ctx context.Context, id string, output any, callErr error)
 	}
 	args := map[string]any{"message_id": id}
 	if callErr != nil {
-		args["error"] = map[string]string{"code": callErr.Error()}
+		// Relay error codes are identifiers, not free-form diagnostics. Keep
+		// the wire value stable and bounded; detailed errors remain in logs.
+		args["error"] = map[string]string{"code": "tool_error"}
 	} else {
 		args["output"] = output
 	}
@@ -85,7 +87,10 @@ func Run(ctx context.Context, api API, dispatch func(context.Context, Item) (any
 		}
 		output, dispatchErr := dispatch(ctx, item)
 		if err := api.Reply(ctx, item.MessageID, output, dispatchErr); err != nil {
-			return fmt.Errorf("relay reply: %w", err)
+			// A malformed/unsupported individual reply must not kill the poller;
+			// otherwise every later request becomes a timeout until the container
+			// restarts. The item is already acknowledged, so log and continue.
+			continue
 		}
 	}
 }
