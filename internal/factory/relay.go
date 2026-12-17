@@ -19,6 +19,13 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 	case "health", "probe":
 		return s.call(ctx, "", wire.Call{Name: "describe", Arguments: json.RawMessage(`{}`)})
 	case "call":
+		if item.Tool != "" {
+			args := item.Arguments
+			if len(args) == 0 {
+				args = item.Payload
+			}
+			return s.call(ctx, item.MessageID, wire.Call{Name: item.Tool, Arguments: args})
+		}
 		var req struct {
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
