@@ -8,18 +8,17 @@ import (
 )
 
 type RunControl struct {
-	Paused        bool `json:"paused"`
-	Effects       int  `json:"effects"`
-	ModelCalls    int  `json:"model_calls"`
-	MaxEffects    int  `json:"max_effects"`
-	MaxModelCalls int  `json:"max_model_calls"`
+	Paused             bool `json:"paused"`
+	Effects            int  `json:"effects"`
+	ModelCalls         int  `json:"model_calls"`
+	MaxEffects         int  `json:"max_effects"`
+	MaxModelCalls      int  `json:"max_model_calls"`
+	ExtractionCalls    int  `json:"extraction_calls"`
+	MaxExtractionCalls int  `json:"max_extraction_calls"`
 }
 
 func runControl(ctx context.Context, tx pgx.Tx, run string) (RunControl, error) {
-	if err := lock(ctx, tx, "run-control", run); err != nil {
-		return RunControl{}, err
-	}
-	c := RunControl{MaxEffects: 1000, MaxModelCalls: 10}
+	c := RunControl{MaxEffects: 1000, MaxModelCalls: 10, MaxExtractionCalls: 100}
 	_, err := get(ctx, tx, "run-control", run, &c)
 	if err != nil {
 		return c, err
@@ -29,23 +28,31 @@ func runControl(ctx context.Context, tx pgx.Tx, run string) (RunControl, error) 
 	}
 	return c, nil
 }
-func consumeRunBudget(ctx context.Context, tx pgx.Tx, run string, model bool) error {
-	c, err := runControl(ctx, tx, run)
-	if err != nil {
-		return err
-	}
-	if model {
-		if c.ModelCalls >= c.MaxModelCalls {
-			return errors.New("run model-call budget exhausted")
+func (s Store) consumeRunBudget(ctx context.Context, run string, model bool) error {
+	// Reserve before provider/effect I/O in a short independent transaction.
+	// Reservations survive caller rollback and do not serialize live traffic
+	// behind a long build or a slow service response.
+	return s.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := lock(ctx, tx, "run-control", run); err != nil {
+			return err
 		}
-		c.ModelCalls++
-	} else {
-		if c.Effects >= c.MaxEffects {
-			return errors.New("run effect budget exhausted")
+		c, err := runControl(ctx, tx, run)
+		if err != nil {
+			return err
 		}
-		c.Effects++
-	}
-	return put(ctx, tx, "run-control", run, c)
+		if model {
+			if c.ModelCalls >= c.MaxModelCalls {
+				return errors.New("run model-call budget exhausted")
+			}
+			c.ModelCalls++
+		} else {
+			if c.Effects >= c.MaxEffects {
+				return errors.New("run effect budget exhausted")
+			}
+			c.Effects++
+		}
+		return put(ctx, tx, "run-control", run, c)
+	})
 }
 
 // SetRunPaused is called by the authenticated local operator CLI, never by a
@@ -58,11 +65,28 @@ func (s Store) SetRunPaused(ctx context.Context, run string, paused bool) error 
 		if err := lock(ctx, tx, "run-control", run); err != nil {
 			return err
 		}
-		c := RunControl{MaxEffects: 1000, MaxModelCalls: 10}
+		c := RunControl{MaxEffects: 1000, MaxModelCalls: 10, MaxExtractionCalls: 100}
 		if _, err := get(ctx, tx, "run-control", run, &c); err != nil {
 			return err
 		}
 		c.Paused = paused
+		return put(ctx, tx, "run-control", run, c)
+	})
+}
+
+func (s Store) consumeExtractionBudget(ctx context.Context, run string) error {
+	return s.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := lock(ctx, tx, "run-control", run); err != nil {
+			return err
+		}
+		c, err := runControl(ctx, tx, run)
+		if err != nil {
+			return err
+		}
+		if c.ExtractionCalls >= c.MaxExtractionCalls {
+			return errors.New("run extraction budget exhausted")
+		}
+		c.ExtractionCalls++
 		return put(ctx, tx, "run-control", run, c)
 	})
 }

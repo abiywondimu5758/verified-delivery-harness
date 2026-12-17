@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -90,5 +91,36 @@ func TestRelayRejectsInvalidConcurrency(t *testing.T) {
 		if RunConcurrent(context.Background(), nil, nil, n) == nil {
 			t.Fatal("accepted invalid concurrency")
 		}
+	}
+}
+
+type claimAPI struct {
+	step, dispatchable int
+	transient          bool
+}
+
+func (a *claimAPI) Next(context.Context, int) (Item, error) {
+	a.step++
+	if a.transient && a.step == 1 {
+		return Item{}, errors.New("world returned HTTP 503")
+	}
+	if a.step <= 3 {
+		return Item{MessageID: fmt.Sprintf("m%d", a.step), Kind: "call"}, nil
+	}
+	return Item{}, errors.New("stop")
+}
+func (a *claimAPI) Ack(_ context.Context, id string) error {
+	if id == "m2" {
+		return ErrNotClaimed
+	}
+	return nil
+}
+func (a *claimAPI) Reply(context.Context, string, any, error) error { return nil }
+func TestRelayRetriesTransientPollAndSkipsUnclaimed(t *testing.T) {
+	a := &claimAPI{transient: true}
+	calls := 0
+	err := Run(context.Background(), a, func(context.Context, Item) (any, error) { calls++; return map[string]any{}, nil })
+	if err == nil || calls != 1 {
+		t.Fatal("transient recovery or claim guard failed", calls, err)
 	}
 }

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -107,7 +109,17 @@ func run(logger *slog.Logger) error {
 		prefix := strings.ToUpper(provider)
 		name, key := os.Getenv(prefix+"_MODEL"), os.Getenv(prefix+"_API_KEY")
 		if name != "" && key != "" {
-			models = append(models, wire.Model{Provider: provider, Name: name, Key: key, HTTP: client})
+			model := wire.Model{Provider: provider, Name: name, Key: key, HTTP: client}
+			input, output := os.Getenv(prefix+"_INPUT_USD_PER_MILLION"), os.Getenv(prefix+"_OUTPUT_USD_PER_MILLION")
+			if input != "" || output != "" {
+				a, e1 := strconv.ParseFloat(input, 64)
+				b, e2 := strconv.ParseFloat(output, 64)
+				if e1 != nil || e2 != nil || a < 0 || b < 0 || math.IsInf(a, 0) || math.IsInf(b, 0) || math.IsNaN(a) || math.IsNaN(b) {
+					return errors.New("invalid configured model token pricing")
+				}
+				model.Pricing = &wire.TokenPricing{InputUSDPerMillion: a, OutputUSDPerMillion: b}
+			}
+			models = append(models, model)
 		}
 	}
 	service := &factory.Server{Store: store, WorldHost: env("SIMHOURS_WORLD_HOST", "simhours.10academy.org"),
@@ -136,6 +148,9 @@ func run(logger *slog.Logger) error {
 	var workers sync.WaitGroup
 	workers.Go(func() { service.Work(base) })
 	workers.Go(func() { service.WorkApprovals(base) })
+	if service.GeneratedProducts {
+		workers.Go(func() { service.WorkGeneratedEvents(base) })
+	}
 	if relayMode {
 		host := env("SIMHOURS_RELAY_HOST", "simhours.10academy.org")
 		rc, err := relay.New(relayURL, relayKey, host)
@@ -150,7 +165,7 @@ func run(logger *slog.Logger) error {
 			dispatch := func(ctx context.Context, item relay.Item) (any, error) {
 				out, err := service.HandleRelay(ctx, item)
 				if err != nil {
-					logger.Error("relay dispatch", "kind", item.Kind, "tool", item.Tool, "message_id", item.MessageID, "payload_bytes", len(item.Payload), "arguments_bytes", len(item.Arguments), "data_bytes", len(item.Data), "reason", err.Error())
+					logger.Error("relay dispatch", "kind", item.Kind, "tool", item.Tool, "message_id", item.MessageID, "payload_bytes", len(item.Payload), "arguments_bytes", len(item.Arguments)+len(item.Args)+len(item.Input), "data_bytes", len(item.Data)+len(item.Body), "reason", err.Error())
 				}
 				return out, err
 			}

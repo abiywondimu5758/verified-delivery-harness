@@ -34,6 +34,11 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 		// repeated contract-check calls collide with an empty webhook key.
 		return s.call(ctx, item.MessageID, call)
 	case "webhook":
+		var normalizeErr error
+		item, normalizeErr = relay.NormalizeWebhook(item)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
 		if handled, out, err := s.generatedWebhook(ctx, item); handled || err != nil {
 			return out, err
 		}

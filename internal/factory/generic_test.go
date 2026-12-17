@@ -34,12 +34,14 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"workflows":{"schedule.daily":[{"id":"send","tool":"report_send","args":{"date":{"$ref":"input.virtual_now"}}},{"id":"done","return":{"status":"handled","summary":"Sent"}}]}}`), &program); err != nil {
 		t.Fatal(err)
 	}
+	program.Identities = map[string]any{"schedule.daily": map[string]any{"$ref": "input.virtual_now"}}
 	cases := []product.Case{}
 	for _, date := range []string{"2026-12-17T00:00:00Z", "2026-12-18T00:00:00Z", "2026-12-19T00:00:00Z"} {
 		cases = append(cases, product.Case{Name: date, Kind: "schedule.daily", Input: map[string]any{"virtual_now": date}, Calls: []product.ExpectedCall{{Tool: "report_send", Args: map[string]any{"date": date}, Result: map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Sent"}})
 	}
-	modelCalls, worldEffects, announcements := 0, 0, 0
+	modelCalls, worldEffects, announcements, practiceEffects := 0, 0, 0, 0
 	breakBuild := false
+	failBuilderOnce := true
 	httpClient := &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "simhours.example" {
 			var body map[string]any
@@ -51,15 +53,23 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 				t.Fatal("world credential leaked to model")
 			}
 			modelCalls++
+			isExaminer := strings.Contains(string(raw), "You are an independent examiner")
+			isPlanner := strings.Contains(string(raw), "Plan discovery questions")
+			if !isExaminer && !isPlanner && failBuilderOnce {
+				failBuilderOnce = false
+				return nil, context.DeadlineExceeded
+			}
 			var answer any = map[string]any{"program": program}
-			if breakBuild && modelCalls%2 == 0 {
+			if breakBuild && !isExaminer && !isPlanner {
 				data, _ := json.Marshal(program)
 				var broken product.Program
 				_ = json.Unmarshal(data, &broken)
 				broken.Workflows["schedule.daily"][1].Return = map[string]any{"status": "rejected", "summary": "Incorrect release"}
 				answer = map[string]any{"program": broken}
 			}
-			if modelCalls%2 == 1 {
+			if isPlanner {
+				answer = map[string]any{"questions": []map[string]any{{"persona_id": "operations", "question": "Which date does schedule.daily send in report_send?"}}}
+			} else if isExaminer {
 				answer = map[string]any{"cases": cases}
 			} else if strings.Contains(string(raw), "approval boundary") {
 				t.Fatal("examiner cases leaked to builder")
@@ -76,7 +86,7 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 		case "initialize":
 			result = map[string]any{"protocolVersion": "2025-06-18"}
 		case "tools/list":
-			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []wire.Tool{{Name: "report_send", InputSchema: schema(map[string]any{"date": stringType, "idempotency_key": stringType}, "date")}}}}), nil
+			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []wire.Tool{{Name: "practice_reset", InputSchema: schema(map[string]any{})}, {Name: "report_send", InputSchema: schema(map[string]any{"date": stringType, "idempotency_key": stringType}, "date")}}}}), nil
 		case "tools/call":
 			var call wire.Call
 			_ = json.Unmarshal(request.Params, &call)
@@ -88,8 +98,14 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 			case "mark_build_complete", "report_change_live":
 				announcements++
 				result = map[string]any{"ok": true}
+			case "practice_reset":
+				result = map[string]any{"reset": true}
 			case "report_send":
-				worldEffects++
+				if strings.Contains(req.Header.Get("Authorization"), "must-never-leave-world") {
+					practiceEffects++
+				} else {
+					worldEffects++
+				}
 				result = map[string]any{"sent": true}
 			default:
 				t.Fatalf("unexpected world tool %s", call.Name)
@@ -102,7 +118,17 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := fmt.Sprintf("generic-audit-%d", time.Now().UnixNano())
-	state := OrderState{Order: Order{ID: "new", RunID: run, ProductID: "product-" + run, Client: "Synthetic Daily Reports", Kind: "new_product", Text: "Send daily reports", World: World{URL: "https://simhours.example/mcp", FactoryToken: "must-never-leave-world", AppToken: "fixture", Expires: time.Now().Add(time.Hour)}}}
+	state := OrderState{Order: Order{ID: "new", RunID: run, ProductID: "product-" + run, Client: "Synthetic Daily Reports", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Kind: "new_product", Text: "Send daily reports", World: World{URL: "https://simhours.example/mcp", FactoryToken: "must-never-leave-world", AppToken: "fixture", Expires: time.Now().Add(time.Hour)}}}
+	// Mirror the worker's checkpoint-on-error behavior: the first builder call
+	// times out after examiner completion. The next pass must reuse that exam.
+	if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := s.advance(ctx, tx, &state); err == nil {
+			t.Fatal("interrupted build unexpectedly succeeded")
+		}
+		return put(ctx, tx, "order", orderStateKey(run, "new"), state)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 3; i++ {
 		if i > 0 {
 			state.Order.ID = fmt.Sprintf("change-%d", i)
@@ -124,7 +150,7 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 			t.Fatal("release not live")
 		}
 	}
-	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 6 {
+	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 8 || practiceEffects != 3 {
 		t.Fatal("change lifecycle", state.Release, announcements, modelCalls)
 	}
 	args, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-1", Kind: "schedule.daily", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
@@ -135,6 +161,14 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 	}
 	if worldEffects != 1 {
 		t.Fatal("duplicate delivery executed twice", worldEffects)
+	}
+	// Same logical job, new transport request ID: must retain the first result.
+	replayArgs, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-redelivered", Kind: "schedule.daily", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
+	if _, err := s.call(ctx, "new-request-replay", wire.Call{Name: "deliver", Arguments: replayArgs}); err != nil {
+		t.Fatal(err)
+	}
+	if worldEffects != 1 {
+		t.Fatal("new request ID repeated a logical effect")
 	}
 	if err := s.Store.SetRunPaused(ctx, run, true); err != nil {
 		t.Fatal(err)

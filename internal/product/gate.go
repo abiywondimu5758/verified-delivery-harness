@@ -27,11 +27,17 @@ func Check(ctx context.Context, p Program, cases []Case) error {
 		return errors.New("examiner must supply 3 to 40 cases")
 	}
 	names := map[string]bool{}
+	covered := map[string]bool{}
 	for _, c := range cases {
 		if c.Name == "" || names[c.Name] {
 			return errors.New("examiner cases need unique names")
 		}
 		names[c.Name] = true
+		covered[c.Kind] = true
+		status, _ := c.Output["status"].(string)
+		if status != "handled" && status != "deferred" && status != "rejected" {
+			return errors.New("examiner output needs a valid status")
+		}
 		n := 0
 		got, err := p.Run(ctx, c.Kind, c.Input, func(_ context.Context, tool string, args map[string]any) (any, error) {
 			if n >= len(c.Calls) {
@@ -47,8 +53,19 @@ func Check(ctx context.Context, p Program, cases []Case) error {
 		if err != nil {
 			return fmt.Errorf("examiner case %s: %w", c.Name, err)
 		}
-		if n != len(c.Calls) || !reflect.DeepEqual(got, c.Output) {
+		matches := true
+		for field, want := range c.Output {
+			if !reflect.DeepEqual(got[field], want) {
+				matches = false
+			}
+		}
+		if n != len(c.Calls) || !matches {
 			return fmt.Errorf("examiner case %s: incomplete effects or incorrect receipt", c.Name)
+		}
+	}
+	for kind := range p.Workflows {
+		if !covered[kind] {
+			return fmt.Errorf("workflow %s has no examiner coverage", kind)
 		}
 	}
 	return nil

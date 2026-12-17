@@ -31,11 +31,15 @@ func TestGeminiGeneratedProgramAudit(t *testing.T) {
 	var builder struct {
 		Program product.Program `json:"program"`
 	}
-	if err := m.GenerateJSON(ctx, builderInstruction, mold, 4000, &builder); err != nil {
+	var raw json.RawMessage
+	if err := m.GenerateJSON(ctx, builderInstruction, mold, 4000, &raw); err != nil {
 		t.Fatal("real builder:", err)
 	}
+	if err := json.Unmarshal(raw, &builder); err != nil {
+		t.Fatalf("builder syntax: %v; synthetic program=%s", err, raw)
+	}
 	if err := builder.Program.Validate(map[string]map[string]any{}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("builder validation: %v; synthetic program=%s", err, raw)
 	}
 	if err := product.Check(ctx, builder.Program, examiner.Cases); err != nil {
 		t.Fatal("real generated application gate:", err)

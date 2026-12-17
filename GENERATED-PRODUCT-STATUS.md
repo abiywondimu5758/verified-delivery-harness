@@ -1,42 +1,34 @@
-# Generated-product implementation checkpoint
+# Generated-product verification — 2026-12-17
 
-Status: experimental and disabled by default. Not verified ready for Saturday.
+The general product pipeline is implemented and has passed the offline and real-provider checks below. This verifies capabilities; it does not verify the unopened Saturday client's business rules or predict a score. No Sim Hours attempt or submission was used.
 
-## Implemented
+## Implemented and tested
 
-- A separate product path for non-Halden clients, using the existing configured model connection.
-- Discovery of declared world tools and stakeholder interviews, with evidence persisted on the order.
-- An interpreted JSON application language with deterministic arithmetic, conditions, named tool calls, references, scheduled workflow kinds and receipts. Generated code cannot spawn processes, read files, or make arbitrary network calls.
-- Examiner cases generated before the builder request. Cases are not included in builder prompts or product repositories. Both requests currently use separate contexts on the configured Gemini model when only one model is configured; this does not provide diversity of models or guarantee independent reasoning.
-- A release gate that checks declared tool/argument names and executes examiner cases with expected effects and receipts.
-- Local per-product Git repositories, an issue file, commits naming the run and issue, persisted versioned source artifacts, and stage records. These repositories are local, not GitHub repositories.
-- Further generated-product changes can produce new versions; failure at the gate preserves the previous version.
-- Request replay protection and server-generated upstream idempotency keys.
-- Per-run pause/resume through the local operator CLI and default limits of 10 generation calls and 1,000 committed logical effects. These are operation limits, not dollar-cost limits; rolled-back attempts are not a billing ledger.
-- Credential-key redaction and removal of known world secret values before generation.
-- Opt-in flag ENABLE_GENERATED_PRODUCTS. It remains false/unset on Contabo.
+- Gemini retries transient HTTP 408/429/500/502/503/504 up to three HTTP attempts with exponential backoff, jitter and context cancellation. Authentication errors fail immediately. A permanent provider outage still fails safely; retries cannot guarantee provider availability.
+- Client-specific discovery from actual `view`, people, policy pages, advertised tool schemas and descriptions. A bounded question plan covers every verified stakeholder. Evidence and completed interviews survive interrupted builds.
+- A dedicated interpreted application per product, with strict schema compilation, deterministic money/date operations, IANA timezone dates, short-circuit conditions and bounded loops. Generated applications cannot execute shell commands, access files or make arbitrary HTTP requests.
+- Separate examiner and builder contexts. Examiner cases are generated first, persisted privately and withheld from builder prompts and product repositories. With one configured provider these contexts use the same Gemini model; they are not independent models.
+- Static validation and an examiner gate before release. Every workflow needs test coverage and a stable logical identity. Failed candidates preserve the old version. Coarse failure feedback permits bounded repair without disclosing holdout cases.
+- When the factory-token schema advertises `practice_reset`, observed read-service responses enter the source evidence. A candidate must also pass an actual practice-service smoke case at the original virtual clock, with reset before and after, separate effect keys and ephemeral app state. Minted IDs come from actual responses. This gate executes inside a future factory build; no real Sim Hours practice copy was invoked during this verification.
+- Per-product local Git repositories, issue file, source commits, persisted immutable artifacts and durable app state. These are local repositories, not GitHub App-created repositories.
+- Repeated changes and version switching. An original delivery plan, source version, reads, extraction results and successful effects survive interruption/replay. Upstream idempotency keys remain stable across retries and new transport IDs.
+- Native Relay `body` webhook decoding, verified acknowledgement/reply semantics, unique stored run/product routing and durable approval queues. A callback waits for its saved plan, uses the original virtual clock/version, and enforces allowed tools and the original approved amount. Wall-clock webhook timestamps never become decision clocks.
+- Bounded concurrent Relay dispatch and transient polling recovery. Existing Halden behavior remains covered.
+- Per-run pause/resume and independent, durable reservations: 10 generation calls, 100 fact extractions and 1,000 logical mutation attempts by default. HTTP retries occur within a reserved generation call. These are operation limits, not invoice limits. Global `STOP_MUTATIONS` remains available.
+- Provider token usage and elapsed time for completed generation/extraction stages. Cost is an explicit configured-rate estimate only when both account rates are supplied; otherwise cost stays unknown. Failed/aborted requests are not a complete provider billing ledger.
+- A non-root runtime with persistent product repository storage. Enabling is explicit through `ENABLE_GENERATED_PRODUCTS=true`.
 
-## Verified locally
+## Verification evidence
 
-Full PostgreSQL-backed tests passed twice with the race detector, followed by go vet. Existing Halden tests remain passing.
+- Full PostgreSQL-backed `go test -race -count=2 ./...`, `go vet ./...`, formatting and `git diff --check` pass.
+- The generated lifecycle fixture builds and practice-tests a non-Halden scheduled app, resumes an interrupted builder using the saved examiner, sends one effect across duplicate/new transport IDs, ships two changes and rejects an incorrect release. Pause and exhausted budgets fail before effects.
+- Approval tests cover early callback arrival, original-version execution after a policy change, duplicate callbacks, rejection/amount safeguards and queue recovery. A concurrent switch test preserves in-flight code and does not repeat a successful upstream effect after a later failure.
+- The built read-only, non-root container passes the PostgreSQL lifecycle, approval, version-switch, HTTP contract and Halden integration tests. Product Git creation runs inside this container.
+- Four opt-in audits on Contabo use the actual configured Gemini connection, without a Sim Hours connection: clock application, expense/scheduled application, discovery planning and customer fact extraction. All four passed together. The expense audit includes independently specified below/at/above-threshold, negative/missing evidence and scheduled-loop oracles. Extraction includes negation and an embedded instruction attack.
+- An earlier real generation audit rejected invalid step syntax. The strict parser was retained; explicit grammar examples were added to the builder instruction. The subsequent four-audit run passed. The gate must remain mandatory because model output can still be wrong.
 
-The synthetic non-Halden fixture builds an app, announces a release to a mocked world, handles schedule.daily, replays the delivery without repeating the effect, ships two changes, and rejects a deliberately broken change without replacing the live version. A separate expense fixture tests the approval boundary and detects an injected threshold bug. Missing evidence fails before effects. Repository commits are exercised by the lifecycle fixture.
+## Native contract provenance and limits
 
-All client data and service envelopes in these new fixtures are synthetic. They are not native traffic captured from the unopened final assignment.
+The authenticated Factory contract guide and read-only Relay `tools/list` identify webhook items as `type + webhook_id + body`, with `body={type,timestamp,data}`. The guide specifies `acked` and reply `status`. Fixtures derived from those contracts are labelled accordingly; new business fixtures are synthetic. No final-client traffic has been captured. Relay `deadline` is preserved/logged raw because its value format has not been observed; no guessed unit conversion is applied.
 
-## Real Contabo provider check
-
-An explicitly selected test binary ran in a separate disposable container using the existing GEMINI_MODEL/GEMINI_API_KEY environment. It attempted a synthetic clock application without connecting to Sim Hours. Examiner generation failed on three attempts; the diagnostic attempt confirmed provider_unavailable_http_503. No generated application passed the real provider audit.
-
-## Still required
-
-- Successful real Gemini generation/examination and a substantial set of independently specified business oracles; a trivial clock smoke test alone is insufficient for readiness.
-- Verify the full native generic webhook envelope, product routing and virtual timestamp semantics. The experimental adapter refuses missing/ambiguous metadata; this path is not yet verified by a captured final-client envelope.
-- Broaden the restricted application language where actual requirements demand date arithmetic, loops over records, asynchronous durable state or other behavior it cannot currently express. Such requirements must fail the gate rather than be silently discarded.
-- Add measured provider usage and monetary budget accounting. Current stage records explicitly mark tokens/cost unmetered. Per-run operation caps and pause controls now exist for generated products; STOP_MUTATIONS is also global.
-- Configure a persistent repository volume on Contabo before enabling the new path. The production Compose manifest has not been changed by this checkpoint.
-- Assess and test live version switching under concurrent traffic, generated webhook approvals, token expiry, provider outages, and interrupted builds. Existing Halden coverage does not prove these for generated products.
-
-No Sim Hours attempt or assignment submission was used. This checkpoint is not a production deployment or a readiness claim.
-
-Additional verification: pause/resume, cached receipt replay while paused, and exhausted effect budgets were tested before effects. The local Docker image built successfully with the required Git executable and non-root repository directory. Subsequent source changes must rebuild the image before deployment. The generic webhook path requires an explicit virtual_now field; it never substitutes a wall-clock webhook timestamp. Whether the real Relay supplies that field remains unverified.
+The final scenario was not available in the assigned catalog at inspection. Its exact requirements, generated implementation and performance under the real shift remain unverified. A successful deployment or contract check does not remove that limitation. Deployment outcomes are checked separately in GitHub Actions and on Contabo.

@@ -149,7 +149,11 @@ func (s *Server) call(ctx context.Context, webhook string, call wire.Call) (any,
 		for _, model := range s.Models {
 			models = append(models, model.Provider+"/"+model.Name)
 		}
-		result := map[string]any{"contract_version": "1", "name": "Verified Delivery Harness", "version": s.Version, "harnesses": []string{"halden-interim"}, "models": models}
+		harnesses := []string{"halden-interim"}
+		if s.GeneratedProducts {
+			harnesses = append(harnesses, "deterministic-product-runtime")
+		}
+		result := map[string]any{"contract_version": "1", "name": "Verified Delivery Harness", "version": s.Version, "harnesses": harnesses, "models": models}
 		if s.RepoURL != "" {
 			result["repo_url"] = s.RepoURL
 		}

@@ -3,27 +3,68 @@
 package product
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"strings"
+	"time"
+	_ "time/tzdata"
 )
 
 type Program struct {
-	Workflows map[string][]Step `json:"workflows"`
+	Workflows  map[string][]Step `json:"workflows"`
+	Identities map[string]any    `json:"identities,omitempty"`
 }
+
+func (p *Program) UnmarshalJSON(data []byte) error {
+	type plain Program
+	var v plain
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&v); err != nil {
+		return err
+	}
+	*p = Program(v)
+	return nil
+}
+
+type stepContextKey struct{}
+
+func StepIdentity(ctx context.Context) string { v, _ := ctx.Value(stepContextKey{}).(string); return v }
+func (p Program) Identity(kind string, input map[string]any) (string, error) {
+	expr, ok := p.Identities[kind]
+	if !ok {
+		return "", errors.New("workflow missing logical identity")
+	}
+	v, err := eval(expr, map[string]any{"input": input}, 0)
+	if err != nil {
+		return "", err
+	}
+	s, ok := v.(string)
+	if !ok || s == "" || len(s) > 512 {
+		return "", errors.New("logical identity must be a nonempty bounded string")
+	}
+	return s, nil
+}
+
 type Step struct {
-	ID     string         `json:"id"`
-	When   any            `json:"when,omitempty"`
-	Tool   string         `json:"tool,omitempty"`
-	Args   map[string]any `json:"args,omitempty"`
-	Value  any            `json:"value,omitempty"`
-	Return any            `json:"return,omitempty"`
+	ID      string         `json:"id"`
+	When    any            `json:"when,omitempty"`
+	Tool    string         `json:"tool,omitempty"`
+	Args    map[string]any `json:"args,omitempty"`
+	Value   any            `json:"value,omitempty"`
+	Return  any            `json:"return,omitempty"`
+	ForEach any            `json:"for_each,omitempty"`
+	Body    []Step         `json:"body,omitempty"`
 }
 type Caller func(context.Context, string, map[string]any) (any, error)
+
+var stepName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func (p Program) Validate(tools map[string]map[string]any) error {
 	if len(p.Workflows) == 0 || len(p.Workflows) > 32 {
@@ -34,12 +75,39 @@ func (p Program) Validate(tools map[string]map[string]any) error {
 			return errors.New("invalid workflow")
 		}
 		seen := map[string]bool{}
+		var err error
+		steps, err = flatten(steps, 0)
+		if err != nil {
+			return err
+		}
 		for _, step := range steps {
-			if step.ID == "" || seen[step.ID] {
+			actions := 0
+			if step.Tool != "" {
+				actions++
+			}
+			if step.Return != nil {
+				actions++
+			}
+			if step.ForEach != nil {
+				actions++
+			}
+			if step.Value != nil {
+				actions++
+			}
+			if actions != 1 {
+				return errors.New("step must declare exactly one action")
+			}
+			if !stepName.MatchString(step.ID) || seen[step.ID] {
 				return errors.New("step IDs must be unique")
 			}
 			seen[step.ID] = true
 			if step.Tool != "" {
+				if step.Tool == "factory_extract" {
+					fields, ok := step.Args["fields"].(string)
+					if !ok || len(fields) == 0 || len(fields) > 4000 {
+						return errors.New("extraction fields must be trusted literal code")
+					}
+				}
 				schema, ok := tools[step.Tool]
 				if !ok {
 					return fmt.Errorf("undeclared tool %s", step.Tool)
@@ -76,13 +144,58 @@ func (p Program) Validate(tools map[string]map[string]any) error {
 	return nil
 }
 
+func flatten(steps []Step, depth int) ([]Step, error) {
+	if depth > 8 {
+		return nil, errors.New("workflow nesting exceeded")
+	}
+	out := []Step{}
+	for _, step := range steps {
+		out = append(out, step)
+		if step.ForEach != nil {
+			if len(step.Body) == 0 {
+				return nil, errors.New("loop body missing")
+			}
+			nested, err := flatten(step.Body, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, nested...)
+		} else if len(step.Body) > 0 {
+			return nil, errors.New("body without loop")
+		}
+		if len(out) > 128 {
+			return nil, errors.New("workflow step budget exceeded")
+		}
+	}
+	return out, nil
+}
+
 func (p Program) Run(ctx context.Context, kind string, input map[string]any, call Caller) (map[string]any, error) {
 	steps, ok := p.Workflows[kind]
 	if !ok {
 		return nil, fmt.Errorf("unsupported delivery kind %s", kind)
 	}
 	env := map[string]any{"input": input, "steps": map[string]any{}}
+	budget := 4096
+	out, err := runSteps(ctx, steps, env, call, &budget, 0)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("workflow did not return a receipt")
+	}
+	return out, nil
+}
+
+func runSteps(ctx context.Context, steps []Step, env map[string]any, call Caller, budget *int, depth int) (map[string]any, error) {
+	if depth > 8 {
+		return nil, errors.New("workflow nesting exceeded")
+	}
 	for _, step := range steps {
+		*budget = *budget - 1
+		if *budget < 0 {
+			return nil, errors.New("workflow execution budget exhausted")
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -110,14 +223,60 @@ func (p Program) Run(ctx context.Context, kind string, input map[string]any, cal
 			}
 			return out, nil
 		}
+		if step.ForEach != nil {
+			value, err := eval(step.ForEach, env, 0)
+			if err != nil {
+				return nil, err
+			}
+			items, ok := value.([]any)
+			if !ok || len(items) > 100 {
+				return nil, errors.New("loop needs an array of at most 100 records")
+			}
+			oldItem, hadItem := env["item"]
+			oldIndex, hadIndex := env["index"]
+			oldPath, hadPath := env["loop_path"]
+			for i, item := range items {
+				env["item"] = item
+				env["index"] = float64(i)
+				env["loop_path"] = fmt.Sprintf("%v/%s:%d", oldPath, step.ID, i)
+				out, err := runSteps(ctx, step.Body, env, call, budget, depth+1)
+				if err != nil || out != nil {
+					return out, err
+				}
+			}
+			if hadItem {
+				env["item"] = oldItem
+			} else {
+				delete(env, "item")
+			}
+			if hadIndex {
+				env["index"] = oldIndex
+			} else {
+				delete(env, "index")
+			}
+			if hadPath {
+				env["loop_path"] = oldPath
+			} else {
+				delete(env, "loop_path")
+			}
+			continue
+		}
 		var value any
 		var err error
 		if step.Tool != "" {
-			args, e := eval(step.Args, env, 0)
+			arguments := step.Args
+			if arguments == nil {
+				arguments = map[string]any{}
+			}
+			args, e := eval(arguments, env, 0)
 			if e != nil {
 				return nil, e
 			}
-			value, err = call(ctx, step.Tool, args.(map[string]any))
+			identity := step.ID
+			if path, ok := env["loop_path"]; ok {
+				identity = fmt.Sprintf("%s/%v", identity, path)
+			}
+			value, err = call(context.WithValue(ctx, stepContextKey{}, identity), step.Tool, args.(map[string]any))
 		} else {
 			value, err = eval(step.Value, env, 0)
 		}
@@ -126,7 +285,7 @@ func (p Program) Run(ctx context.Context, kind string, input map[string]any, cal
 		}
 		env["steps"].(map[string]any)[step.ID] = value
 	}
-	return nil, errors.New("workflow did not return a receipt")
+	return nil, nil
 }
 
 func eval(v any, env map[string]any, depth int) (any, error) {
@@ -135,6 +294,24 @@ func eval(v any, env map[string]any, depth int) (any, error) {
 	}
 	switch x := v.(type) {
 	case map[string]any:
+		if raw, ok := x["$exists"]; ok {
+			path, ok := raw.(string)
+			if !ok || len(x) != 1 {
+				return nil, errors.New("invalid existence check")
+			}
+			var value any = env
+			for _, part := range strings.Split(path, ".") {
+				object, ok := value.(map[string]any)
+				if !ok {
+					return false, nil
+				}
+				value, ok = object[part]
+				if !ok {
+					return false, nil
+				}
+			}
+			return value != nil, nil
+		}
 		if raw, ok := x["$ref"]; ok {
 			path, ok := raw.(string)
 			if !ok || len(x) != 1 {
@@ -161,6 +338,31 @@ func eval(v any, env map[string]any, depth int) (any, error) {
 			args, ok := x["args"].([]any)
 			if !ok {
 				return nil, errors.New("operator args must be array")
+			}
+			if op == "and" || op == "or" {
+				if len(args) != 2 {
+					return nil, errors.New("boolean operator needs two arguments")
+				}
+				first, err := eval(args[0], env, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				b, ok := first.(bool)
+				if !ok {
+					return nil, errors.New("boolean operand required")
+				}
+				if (op == "and" && !b) || (op == "or" && b) {
+					return b, nil
+				}
+				second, err := eval(args[1], env, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				value, ok := second.(bool)
+				if !ok {
+					return nil, errors.New("boolean operand required")
+				}
+				return value, nil
 			}
 			values := make([]any, len(args))
 			for i, a := range args {
@@ -196,6 +398,36 @@ func eval(v any, env map[string]any, depth int) (any, error) {
 	}
 }
 func operation(op string, a []any) (any, error) {
+	if len(a) == 1 {
+		switch op {
+		case "len":
+			switch v := a[0].(type) {
+			case []any:
+				return float64(len(v)), nil
+			case string:
+				return float64(len([]rune(v))), nil
+			}
+		case "round":
+			if v, ok := a[0].(float64); ok {
+				return math.Round(v), nil
+			}
+		case "sum":
+			if values, ok := a[0].([]any); ok {
+				total := float64(0)
+				for _, value := range values {
+					n, ok := value.(float64)
+					if !ok {
+						return nil, errors.New("sum requires numbers")
+					}
+					total += n
+				}
+				if math.IsInf(total, 0) || math.IsNaN(total) {
+					return nil, errors.New("nonfinite sum")
+				}
+				return total, nil
+			}
+		}
+	}
 	if op == "not" && len(a) == 1 {
 		b, ok := a[0].(bool)
 		if ok {
@@ -207,6 +439,46 @@ func operation(op string, a []any) (any, error) {
 	}
 	if op == "eq" {
 		return reflect.DeepEqual(a[0], a[1]), nil
+	}
+	if op == "concat" || op == "contains" || op == "date_days" || op == "date_in_zone" {
+		l, ok := a[0].(string)
+		r, ok2 := a[1].(string)
+		if !ok || !ok2 {
+			return nil, errors.New("string operands required")
+		}
+		switch op {
+		case "date_in_zone":
+			v, err := time.Parse(time.RFC3339, l)
+			if err != nil {
+				return nil, errors.New("invalid timestamp")
+			}
+			zone, err := time.LoadLocation(r)
+			if err != nil {
+				return nil, errors.New("invalid timezone")
+			}
+			return v.In(zone).Format("2006-01-02"), nil
+		case "concat":
+			return l + r, nil
+		case "contains":
+			return strings.Contains(l, r), nil
+		case "date_days":
+			parse := func(s string) (time.Time, error) {
+				v, err := time.Parse(time.RFC3339, s)
+				if err != nil {
+					v, err = time.Parse("2006-01-02", s)
+				}
+				return time.Date(v.Year(), v.Month(), v.Day(), 0, 0, 0, 0, time.UTC), err
+			}
+			start, err := parse(l)
+			if err != nil {
+				return nil, errors.New("invalid start date")
+			}
+			end, err := parse(r)
+			if err != nil {
+				return nil, errors.New("invalid end date")
+			}
+			return end.Sub(start).Hours() / 24, nil
+		}
 	}
 	if op == "and" || op == "or" {
 		l, ok := a[0].(bool)

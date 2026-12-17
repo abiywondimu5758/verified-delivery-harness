@@ -27,8 +27,10 @@ type Call struct {
 }
 
 type Tool struct {
-	Name        string         `json:"name"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description,omitempty"`
+	OutputSchema map[string]any `json:"outputSchema,omitempty"`
+	InputSchema  map[string]any `json:"inputSchema"`
 }
 
 type Result struct {

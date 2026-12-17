@@ -33,3 +33,11 @@ Use a disposable PostgreSQL database for the integration suite. The signed test 
 ## Scope
 
 See [design and known gaps](DESIGN.md). The implementation was written for this repository. The deployment workflow follows the image-build, digest and SSH rollout structure inspected in the user's local `vision5-tf` project. No application code or credentials were copied.
+
+## Generated products
+
+Non-Halden clients can use the gated Gemini product pipeline with `ENABLE_GENERATED_PRODUCTS=true`. Persist `/var/lib/factory/products` using the supplied Compose volume. The VPS rollout uses its private `ci/compose.yaml`, so update that template as well when changing mounts. See [implemented capabilities, verification and limits](GENERATED-PRODUCT-STATUS.md).
+
+Operator controls run locally inside the factory container: `factory pause-run RUN_ID` and `factory resume-run RUN_ID`. They use the configured database; no public control endpoint is exposed. Optional `GEMINI_INPUT_USD_PER_MILLION` and `GEMINI_OUTPUT_USD_PER_MILLION` record account-specific cost estimates when both are set. Leave both empty when rates are unknown.
+
+The opt-in provider audits use synthetic data and spend no Sim Hours attempt: set `FACTORY_REAL_MODEL_AUDIT=true` and run `go test ./internal/factory -run '^TestGemini.*Audit$' -v` with the actual Gemini environment. Database integration tests must use a separate disposable database.

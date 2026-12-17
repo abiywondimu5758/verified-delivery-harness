@@ -42,12 +42,14 @@ type Receipt struct {
 }
 
 type OrderState struct {
-	Order    Order                      `json:"order"`
-	State    string                     `json:"state"`
-	Release  string                     `json:"release,omitempty"`
-	Note     string                     `json:"note,omitempty"`
-	Attempts int                        `json:"attempts"`
-	Evidence map[string]json.RawMessage `json:"evidence,omitempty"`
+	Order         Order                      `json:"order"`
+	State         string                     `json:"state"`
+	Release       string                     `json:"release,omitempty"`
+	Note          string                     `json:"note,omitempty"`
+	Attempts      int                        `json:"attempts"`
+	Evidence      map[string]json.RawMessage `json:"evidence,omitempty"`
+	Draft         json.RawMessage            `json:"draft,omitempty"`
+	BuildFeedback string                     `json:"build_feedback,omitempty"`
 }
 
 type Product struct {

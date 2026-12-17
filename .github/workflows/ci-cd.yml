@@ -44,6 +44,8 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
       - name: Verify native Relay envelopes
         run: go test -race ./internal/factory ./internal/relay -run 'Relay(Call|Claims|Replies)'
+      - name: Verify generated products and failure recovery
+        run: go test -race ./internal/product ./internal/factory -run 'TestGenerated|TestGeneric|TestNonHalden'
       - name: Build the runtime image
         run: docker build --tag verified-delivery:ci .
       - name: Validate Compose configuration

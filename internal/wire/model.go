@@ -7,13 +7,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type Model struct {
 	Provider, Name, Key string
 	HTTP                *http.Client
+	OnUsage             func(Usage)
+	Pricing             *TokenPricing
+}
+
+// Pricing is explicitly configured, never inferred from a model name or key.
+// This produces a usage estimate, not a claim about the provider's invoice.
+type TokenPricing struct{ InputUSDPerMillion, OutputUSDPerMillion float64 }
+
+func (p TokenPricing) Estimate(u Usage) float64 {
+	return (float64(u.PromptTokens)*p.InputUSDPerMillion + float64(u.CompletionTokens)*p.OutputUSDPerMillion) / 1e6
+}
+
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
 }
 
 var modelEndpoints = map[string]string{
@@ -54,7 +72,28 @@ func (m Model) GenerateJSON(ctx context.Context, instruction, request string, li
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+m.Key)
-	res, err := m.HTTP.Do(req)
+	var res *http.Response
+	for attempt := 0; attempt < 3; attempt++ {
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		res, err = m.HTTP.Do(req)
+		if err != nil {
+			break
+		}
+		transient := res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode == 500 || res.StatusCode == 502 || res.StatusCode == 503 || res.StatusCode == 504
+		if !transient || attempt == 2 {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+		res.Body.Close()
+		delay := time.Duration(1<<attempt)*time.Second + time.Duration(rand.IntN(250))*time.Millisecond
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.New("provider_timeout")
+		case <-timer.C:
+		}
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return errors.New("provider_timeout")
@@ -79,12 +118,16 @@ func (m Model) GenerateJSON(ctx context.Context, instruction, request string, li
 	}
 	var result struct {
 		Choices []struct{ Message struct{ Content string } }
+		Usage   *Usage `json:"usage"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&result); err != nil {
 		return errors.New("provider_invalid_response")
 	}
 	if len(result.Choices) == 0 || strings.TrimSpace(result.Choices[0].Message.Content) == "" {
 		return errors.New("provider_empty_response")
+	}
+	if result.Usage != nil && m.OnUsage != nil {
+		m.OnUsage(*result.Usage)
 	}
 	content := strings.TrimSpace(result.Choices[0].Message.Content)
 	if strings.HasPrefix(content, "```") {
