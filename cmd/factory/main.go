@@ -135,7 +135,7 @@ func run(logger *slog.Logger) error {
 			dispatch := func(ctx context.Context, item relay.Item) (any, error) {
 				out, err := service.HandleRelay(ctx, item)
 				if err != nil {
-					logger.Error("relay dispatch", "kind", item.Kind, "tool", item.Tool, "message_id", item.MessageID, "reason", err.Error())
+					logger.Error("relay dispatch", "kind", item.Kind, "tool", item.Tool, "message_id", item.MessageID, "payload_bytes", len(item.Payload), "arguments_bytes", len(item.Arguments), "data_bytes", len(item.Data), "reason", err.Error())
 				}
 				return out, err
 			}
