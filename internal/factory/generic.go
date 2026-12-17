@@ -424,6 +424,16 @@ func (s *Server) deliverGeneric(ctx context.Context, tx pgx.Tx, p Product, d Del
 		return Receipt{}, err
 	}
 	p.Generated, input, p.Version = frozen.Generated, frozen.Input, frozen.Version
+	// Durable application state must retain the same decision clock as the
+	// frozen program input, even when a later transport retry supplies a new one.
+	clock, ok := input["virtual_now"].(string)
+	if !ok {
+		return Receipt{}, errors.New("durable plan missing original virtual clock")
+	}
+	d.Now, err = time.Parse(time.RFC3339Nano, clock)
+	if err != nil {
+		return Receipt{}, errors.New("durable plan has invalid virtual clock")
+	}
 	client := s.world(p.World, false)
 	if err := client.Initialize(ctx); err != nil {
 		return Receipt{}, err

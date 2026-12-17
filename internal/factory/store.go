@@ -24,6 +24,11 @@ WHERE namespace = 'order' AND value->>'state' IN ('queued','deploying');
 
 type Store struct{ Pool *pgxpool.Pool }
 
+// Both transports can be active: 10 HTTP handlers + 8 Relay handlers. Each
+// delivery can hold its outer transaction, a durable effect transaction and
+// a short budget reservation. Leave capacity for lifecycle/event workers.
+const DatabasePoolSize int32 = 64
+
 func (s Store) Migrate(ctx context.Context) error {
 	return s.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, "migration", "v1"); err != nil {

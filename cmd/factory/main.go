@@ -93,7 +93,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return errors.New("invalid DATABASE_URL")
 	}
-	dbConfig.MaxConns = 32
+	dbConfig.MaxConns = factory.DatabasePoolSize
 	pool, err := pgxpool.NewWithConfig(startup, dbConfig)
 	if err != nil {
 		return errors.New("database pool setup failed")
