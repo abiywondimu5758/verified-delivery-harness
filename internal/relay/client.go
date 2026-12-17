@@ -16,6 +16,11 @@ import (
 type Item struct {
 	MessageID string          `json:"message_id"`
 	Kind      string          `json:"kind"`
+	RunID     string          `json:"run_id,omitempty"`
+	ProductID string          `json:"product_id,omitempty"`
+	WebhookID string          `json:"webhook_id,omitempty"`
+	Type      string          `json:"type,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
 	Payload   json.RawMessage `json:"payload"`
 }
 
@@ -28,11 +33,16 @@ type API interface {
 type Client struct{ MCP *wire.Client }
 
 func (c Client) Next(ctx context.Context, wait int) (Item, error) {
-	var item Item
-	if err := c.MCP.Call(ctx, "endpoint_inbox_next", map[string]any{"wait_s": wait}, &item); err != nil {
+	var envelope struct {
+		Item *Item `json:"item"`
+	}
+	if err := c.MCP.Call(ctx, "endpoint_inbox_next", map[string]any{"wait_s": wait}, &envelope); err != nil {
 		return Item{}, err
 	}
-	return item, nil
+	if envelope.Item == nil {
+		return Item{}, nil
+	}
+	return *envelope.Item, nil
 }
 
 func (c Client) Ack(ctx context.Context, id string) error {
@@ -48,7 +58,7 @@ func (c Client) Reply(ctx context.Context, id string, output any, callErr error)
 	}
 	args := map[string]any{"message_id": id}
 	if callErr != nil {
-		args["error"] = callErr.Error()
+		args["error"] = map[string]string{"code": callErr.Error()}
 	} else {
 		args["output"] = output
 	}
