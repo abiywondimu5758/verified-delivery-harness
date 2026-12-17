@@ -131,7 +131,14 @@ func run(logger *slog.Logger) error {
 			return fmt.Errorf("relay initialize: %w", err)
 		}
 		workers.Go(func() {
-			if err := relay.Run(base, rc, service.HandleRelay); err != nil && base.Err() == nil {
+			dispatch := func(ctx context.Context, item relay.Item) (any, error) {
+				out, err := service.HandleRelay(ctx, item)
+				if err != nil {
+					logger.Error("relay dispatch", "kind", item.Kind, "tool", item.Tool, "message_id", item.MessageID, "reason", err.Error())
+				}
+				return out, err
+			}
+			if err := relay.Run(base, rc, dispatch); err != nil && base.Err() == nil {
 				logger.Error("relay stopped", "reason", err.Error())
 				cancel()
 			}

@@ -42,6 +42,8 @@ jobs:
           for script in deploy/*.sh; do bash -n "$script"; done
       - name: Run tests with the race detector
         run: go test -race -coverprofile=coverage.out ./...
+      - name: Verify native Relay envelopes
+        run: go test -race ./internal/factory ./internal/relay -run 'Relay(Call|Claims|Replies)'
       - name: Build the runtime image
         run: docker build --tag verified-delivery:ci .
       - name: Validate Compose configuration

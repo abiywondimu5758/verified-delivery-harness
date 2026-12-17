@@ -19,29 +19,15 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 	case "health", "probe":
 		return s.call(ctx, "", wire.Call{Name: "describe", Arguments: json.RawMessage(`{}`)})
 	case "call":
-		if item.Tool != "" {
-			args := item.Arguments
-			if len(args) == 0 {
-				args = item.Payload
-			}
-			return s.call(ctx, item.MessageID, wire.Call{Name: item.Tool, Arguments: args})
+		method, call, err := relayCall(item)
+		if err != nil {
+			return nil, err
 		}
-		var req struct {
-			Method string          `json:"method"`
-			Params json.RawMessage `json:"params"`
-		}
-		if json.Unmarshal(item.Payload, &req) != nil {
-			return nil, errors.New("invalid relay call")
-		}
-		if req.Method == "initialize" || req.Method == "ping" || req.Method == "notifications/initialized" {
+		if method == "initialize" || method == "ping" || method == "notifications/initialized" {
 			return map[string]any{"ok": true}, nil
 		}
-		if req.Method != "tools/call" {
+		if method != "tools/call" {
 			return nil, errors.New("unsupported relay method")
-		}
-		var call wire.Call
-		if json.Unmarshal(req.Params, &call) != nil {
-			return nil, errors.New("invalid relay tool call")
 		}
 		// Use the relay message as the correlation/idempotency key. Without it,
 		// repeated contract-check calls collide with an empty webhook key.
@@ -102,4 +88,32 @@ func (s *Server) HandleRelay(ctx context.Context, item relay.Item) (any, error) 
 	default:
 		return nil, errors.New("unsupported relay item kind")
 	}
+}
+
+// relayCall accepts both the documented native Relay envelope (tool plus
+// arguments) and an MCP-wrapped call, so transport details are tested at one
+// boundary instead of being guessed in the business logic.
+func relayCall(item relay.Item) (string, wire.Call, error) {
+	if item.Tool != "" {
+		args := item.Arguments
+		if len(args) == 0 {
+			args = item.Payload
+		}
+		return "tools/call", wire.Call{Name: item.Tool, Arguments: args}, nil
+	}
+	var req struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(item.Payload, &req) != nil || req.Method == "" {
+		return "", wire.Call{}, errors.New("invalid relay call")
+	}
+	if req.Method != "tools/call" {
+		return req.Method, wire.Call{}, nil
+	}
+	var call wire.Call
+	if json.Unmarshal(req.Params, &call) != nil || call.Name == "" {
+		return "", wire.Call{}, errors.New("invalid relay tool call")
+	}
+	return req.Method, call, nil
 }
