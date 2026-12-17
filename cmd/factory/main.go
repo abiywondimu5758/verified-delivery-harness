@@ -98,7 +98,7 @@ func run(logger *slog.Logger) error {
 	}
 	service := &factory.Server{Store: store, WorldHost: env("SIMHOURS_WORLD_HOST", "simhours.10academy.org"),
 		PublicURL: public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
-		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true"}
+		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode}
 	handler := service.Routes()
 	// Leave database capacity for the worker, health checks and durable plans.
 	slots := make(chan struct{}, 10)

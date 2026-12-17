@@ -500,8 +500,10 @@ func (s *Server) announceRelease(ctx context.Context, client *wire.Client, state
 		return client.Call(ctx, "report_change_live", map[string]string{"order_id": state.Order.ID, "version": state.Release}, nil)
 	}
 	release := map[string]any{"product_id": state.Order.ProductID, "version": state.Release,
-		"webhook_url": s.PublicURL + "/hooks/" + url.PathEscape(state.Order.ProductID),
-		"endpoints":   map[string]string{"health": s.PublicURL + "/healthz"},
-		"notes":       "Interim delivery handler with versioned policy and durable receipts"}
+		"notes": "Interim delivery handler with versioned policy and durable receipts"}
+	if !s.RelayMode {
+		release["webhook_url"] = s.PublicURL + "/hooks/" + url.PathEscape(state.Order.ProductID)
+		release["endpoints"] = map[string]string{"health": s.PublicURL + "/healthz"}
+	}
 	return client.Call(ctx, "mark_build_complete", map[string]any{"order_id": state.Order.ID, "release": release}, nil)
 }

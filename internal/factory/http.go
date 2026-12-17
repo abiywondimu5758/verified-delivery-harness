@@ -24,6 +24,7 @@ type Server struct {
 	Models                                 []wire.Model
 	Log                                    *slog.Logger
 	StopMutations                          bool
+	RelayMode                              bool
 }
 
 var (
