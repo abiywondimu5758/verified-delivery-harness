@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/factory"
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/relay"
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -46,14 +47,24 @@ func run(logger *slog.Logger) error {
 		return errors.New("set TEST_MODE=true for simulated services")
 	}
 	public := strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/")
-	address, err := url.Parse(public)
-	if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
-		address.Path != "" || address.RawQuery != "" || address.Fragment != "" || (address.Port() != "" && address.Port() != "443" && address.Port() != "8443") {
-		return errors.New("PUBLIC_BASE_URL must be an HTTPS origin on port 443 or 8443")
-	}
-	secret, err := wire.DecodeSecret(os.Getenv("SIMHOURS_SIGNING_SECRET"))
-	if err != nil {
-		return err
+	relayURL, relayKey := os.Getenv("SIMHOURS_RELAY_URL"), os.Getenv("SIMHOURS_RELAY_KEY")
+	relayMode := relayURL != "" || relayKey != ""
+	var secret []byte
+	if relayMode {
+		if relayURL == "" || relayKey == "" {
+			return errors.New("SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY are both required")
+		}
+	} else {
+		address, err := url.Parse(public)
+		if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
+			address.Path != "" || address.RawQuery != "" || address.Fragment != "" || (address.Port() != "" && address.Port() != "443" && address.Port() != "8443") {
+			return errors.New("PUBLIC_BASE_URL must be an HTTPS origin on port 443 or 8443")
+		}
+		var decodeErr error
+		secret, decodeErr = wire.DecodeSecret(os.Getenv("SIMHOURS_SIGNING_SECRET"))
+		if decodeErr != nil {
+			return decodeErr
+		}
 	}
 	if os.Getenv("DATABASE_URL") == "" {
 		return errors.New("DATABASE_URL is required")
@@ -110,6 +121,22 @@ func run(logger *slog.Logger) error {
 	var workers sync.WaitGroup
 	workers.Go(func() { service.Work(base) })
 	workers.Go(func() { service.WorkApprovals(base) })
+	if relayMode {
+		host := env("SIMHOURS_RELAY_HOST", "simhours.10academy.org")
+		rc, err := relay.New(relayURL, relayKey, host)
+		if err != nil {
+			return err
+		}
+		if err := rc.MCP.Initialize(startup); err != nil {
+			return fmt.Errorf("relay initialize: %w", err)
+		}
+		workers.Go(func() {
+			if err := relay.Run(base, rc, service.HandleRelay); err != nil && base.Err() == nil {
+				logger.Error("relay stopped", "reason", err.Error())
+				cancel()
+			}
+		})
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
 	logger.Info("factory listening", "port", env("PORT", "8080"), "version", version, "model_count", len(models))
