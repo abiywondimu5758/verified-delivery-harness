@@ -97,7 +97,7 @@ func (s *Server) generatedWebhook(ctx context.Context, item relay.Item) (bool, a
 
 // buildGeneric creates interpreted application code rather than executing
 // model-supplied shell/native code in the credential-bearing factory process.
-func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState, client *wire.Client, previous Product) (Product, error) {
+func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState, client *wire.Client, previous Product) (_ Product, buildErr error) {
 	if len(s.Models) == 0 {
 		return Product{}, errors.New("product builder needs a configured model")
 	}
@@ -199,20 +199,15 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if previous.Generated != nil {
 		previousProgram = previous.Generated.Program
 	}
-	mold, err := json.Marshal(redactMold(map[string]any{"request": state.Order.Text, "client": state.Order.Client, "kind": state.Order.Kind, "virtual_now": state.Order.Now, "view": view, "evidence": state.Evidence, "tool_schemas": schemas, "tool_output_schemas": outputSchemas, "tool_descriptions": descriptions, "previous_program": previousProgram, "previous_version": previous.Version}))
+	mold, err := json.Marshal(redactWorldEvidence(state.Order.World, map[string]any{"request": state.Order.Text, "client": state.Order.Client, "kind": state.Order.Kind, "virtual_now": state.Order.Now, "view": view, "evidence": state.Evidence, "tool_schemas": schemas, "tool_output_schemas": outputSchemas, "tool_descriptions": descriptions, "previous_program": previousProgram, "previous_version": previous.Version}))
 	if err != nil {
 		return Product{}, err
-	}
-	for _, secret := range []string{state.Order.World.FactoryToken, state.Order.World.AppToken, state.Order.World.Secret} {
-		if secret != "" {
-			mold = []byte(strings.ReplaceAll(string(mold), secret, "[REDACTED]"))
-		}
 	}
 	model := s.Models[0]
 	if len(s.Models) > 1 {
 		model = s.Models[1]
 	}
-	model = generationModel(model)
+	model = s.meterModel(ctx, generationModel(model), state.Order, "examine")
 	var examUsage *wire.Usage
 	model.OnUsage = func(u wire.Usage) { examUsage = &u }
 	var exam struct {
@@ -229,13 +224,13 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 			return Product{}, err
 		}
 		if err := model.GenerateJSON(ctx, examinerInstruction, string(mold), 10000, &exam); err != nil {
-			return Product{}, err
+			return Product{}, errors.Join(err, s.recordStage(ctx, tx, state, "examine", model, started, examUsage, "", "failed"))
 		}
 		exam.MoldHash = key(string(mold))
 		if err := put(ctx, tx, "examiner", key(state.Order.RunID, state.Order.ID), exam); err != nil {
 			return Product{}, err
 		}
-		if err := s.stageRecord(ctx, tx, state, "examine", model, started, examUsage); err != nil {
+		if err := s.stageRecord(ctx, tx, state, "examine", model, started, examUsage, ""); err != nil {
 			return Product{}, err
 		}
 	}
@@ -246,9 +241,15 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if err := s.Store.consumeRunBudget(ctx, state.Order.RunID, true); err != nil {
 		return Product{}, err
 	}
-	builder := generationModel(s.Models[0])
+	builder := s.meterModel(ctx, generationModel(s.Models[0]), state.Order, "build-and-gate")
 	var builderUsage *wire.Usage
 	builder.OnUsage = func(u wire.Usage) { builderUsage = &u }
+	builderStarted := started
+	defer func() {
+		if buildErr != nil {
+			buildErr = errors.Join(buildErr, s.recordStage(ctx, tx, state, "build-and-gate", builder, builderStarted, builderUsage, "", "failed"))
+		}
+	}()
 	request := builderPayload(mold, state.Draft, state.BuildFeedback)
 	if err := builder.GenerateJSON(ctx, builderInstruction, request, 12000, &candidate); err != nil {
 		state.BuildFeedback = "Previous generation failed. Emit only the exact documented program and step keys, with valid JSON types."
@@ -292,9 +293,6 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 		}
 	}
 	state.BuildFeedback = ""
-	if err := s.stageRecord(ctx, tx, state, "build-and-gate", builder, started, builderUsage); err != nil {
-		return Product{}, err
-	}
 	version := "1.0.0"
 	if previous.Generated != nil {
 		version = fmt.Sprintf("1.%d.0", previous.Generation)
@@ -303,8 +301,11 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if err != nil {
 		return Product{}, err
 	}
-	commit, err := product.SaveRepository(ctx, s.ProductRoot, state.Order.RunID, state.Order.ProductID, programBytes, mold)
+	commit, err := product.SaveRepository(ctx, s.ProductRoot, state.Order.RunID, state.Order.ProductID, state.Order.ID, programBytes, mold)
 	if err != nil {
+		return Product{}, err
+	}
+	if err := s.stageRecord(ctx, tx, state, "build-and-gate", builder, started, builderUsage, strings.TrimSpace(commit)); err != nil {
 		return Product{}, err
 	}
 	result := Product{World: state.Order.World, RunID: state.Order.RunID, Version: version, PreviousVersion: previous.Version, Generation: previous.Generation + 1, Generated: &generatedProduct{Program: candidate.Program, Schemas: schemas, Mold: mold, Commit: strings.TrimSpace(commit), ProductID: state.Order.ProductID}}
@@ -366,7 +367,11 @@ func generationModel(m wire.Model) wire.Model {
 	return m
 }
 
-func (s *Server) stageRecord(ctx context.Context, tx pgx.Tx, state *OrderState, stage string, m wire.Model, start time.Time, usage *wire.Usage) error {
+func (s *Server) stageRecord(ctx context.Context, tx pgx.Tx, state *OrderState, stage string, m wire.Model, start time.Time, usage *wire.Usage, commit string) error {
+	return s.recordStage(ctx, tx, state, stage, m, start, usage, commit, "passed")
+}
+
+func (s *Server) recordStage(ctx context.Context, tx pgx.Tx, state *OrderState, stage string, m wire.Model, start time.Time, usage *wire.Usage, commit, outcome string) error {
 	status := "not_reported"
 	if usage != nil {
 		status = "provider_reported"
@@ -377,7 +382,7 @@ func (s *Server) stageRecord(ctx context.Context, tx pgx.Tx, state *OrderState, 
 		cost = m.Pricing.Estimate(*usage)
 		costStatus = "configured_rate_usd_estimate"
 	}
-	return put(ctx, tx, "stage-ledger", key(state.Order.RunID, state.Order.ID, stage, start.Format(time.RFC3339Nano)), map[string]any{"run_id": state.Order.RunID, "order_id": state.Order.ID, "product_id": state.Order.ProductID, "stage": stage, "provider": m.Provider, "model": m.Name, "elapsed_ms": time.Since(start).Milliseconds(), "outcome": "passed", "tokens": usage, "cost": cost, "usage_status": status, "cost_status": costStatus})
+	return put(ctx, tx, "stage-ledger", key(state.Order.RunID, state.Order.ID, stage, start.Format(time.RFC3339Nano)), map[string]any{"run_id": state.Order.RunID, "order_id": state.Order.ID, "product_id": state.Order.ProductID, "stage": stage, "provider": m.Provider, "harness": "factory-json", "commit": commit, "started_at": start.UTC(), "model": m.Name, "elapsed_ms": time.Since(start).Milliseconds(), "outcome": outcome, "tokens": usage, "cost": cost, "usage_status": status, "cost_status": costStatus})
 }
 
 func (s *Server) deliverGeneric(ctx context.Context, tx pgx.Tx, p Product, d Delivery) (Receipt, error) {
@@ -530,14 +535,14 @@ func (s *Server) deliverGeneric(ctx context.Context, tx pgx.Tx, p Product, d Del
 				if err := s.Store.consumeExtractionBudget(ctx, p.RunID); err != nil {
 					return err
 				}
-				model := s.Models[0]
+				model := s.meterModel(ctx, s.Models[0], Order{RunID: p.RunID, ID: d.ID, ProductID: d.ProductID}, "runtime-extract:"+product.StepIdentity(ctx))
 				var usage *wire.Usage
 				model.OnUsage = func(u wire.Usage) { usage = &u }
 				started := time.Now()
 				if err := model.Extract(ctx, text, fields, &out); err != nil {
 					return err
 				}
-				if err := s.stageRecord(ctx, effectTx, &OrderState{Order: Order{RunID: p.RunID, ID: d.ID, ProductID: d.ProductID}}, "runtime-extract:"+product.StepIdentity(ctx), model, started, usage); err != nil {
+				if err := s.stageRecord(ctx, effectTx, &OrderState{Order: Order{RunID: p.RunID, ID: d.ID, ProductID: d.ProductID}}, "runtime-extract:"+product.StepIdentity(ctx), model, started, usage, ""); err != nil {
 					return err
 				}
 			} else if err := svc.call(ctx, name, args, &out); err != nil {

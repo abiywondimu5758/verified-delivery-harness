@@ -26,6 +26,15 @@ import (
 var version = "0.1.0-dev"
 
 func main() {
+	if (len(os.Args) == 3 && os.Args[1] == "export-evidence") || (len(os.Args) == 4 && os.Args[1] == "export-product") {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := exportEvidence(ctx, os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "evidence export failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && (os.Args[1] == "pause-run" || os.Args[1] == "resume-run") {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -56,6 +65,22 @@ func main() {
 		logger.Error("factory stopped", "reason", err.Error())
 		os.Exit(1)
 	}
+}
+
+func exportEvidence(ctx context.Context, args []string) error {
+	if os.Getenv("DATABASE_URL") == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	store := factory.Store{Pool: pool}
+	if args[0] == "export-product" {
+		return store.ExportProduct(ctx, env("PRODUCT_REPOSITORY_ROOT", "/var/lib/factory/products"), args[1], args[2], os.Stdout)
+	}
+	return store.ExportEvidence(ctx, args[1], os.Stdout)
 }
 
 func run(logger *slog.Logger) error {

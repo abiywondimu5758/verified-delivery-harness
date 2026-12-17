@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
@@ -18,7 +17,7 @@ type discoveryQuestionPlan struct {
 	} `json:"questions"`
 }
 
-const discoveryPlanInstruction = `Plan discovery questions for a client application. Return JSON {"questions":[{"persona_id":"verified ID","question":"specific question"}]}. Use only supplied people IDs, ask every role, and prefer their suggested_questions verbatim. Name the actual business topics from the brief and policies. Cover missing decision rules, exception boundaries, required evidence, authority, scheduled kinds/deadlines, failures/retries, duplicate events, success criteria and change timing. Avoid generic questions. At most 12 questions total, each at most 500 characters. Do not invent answers.`
+const discoveryPlanInstruction = `Plan discovery questions for a client application. Return JSON {"questions":[{"persona_id":"verified ID","question":"specific question"}]}. Use only supplied people IDs, ask every role, and prefer their suggested_questions verbatim. Name the actual business topics from the brief and policies. Cover missing decision rules, exception boundaries, required evidence, authority, scheduled kinds/deadlines, failures/retries, duplicate events, success criteria and change timing. For a change, ask about the requested change, its effective boundary and exceptions. Use the prior evidence to avoid re-asking unchanged rules. Avoid generic questions. At most 12 questions total, each at most 500 characters. Do not invent answers.`
 
 func validateDiscoveryPlan(plan discoveryQuestionPlan, allowed map[string]bool) error {
 	if len(plan.Questions) == 0 || len(plan.Questions) > 12 {
@@ -53,14 +52,6 @@ func (s *Server) discoverGeneric(ctx context.Context, tx pgx.Tx, state *OrderSta
 	if len(allowed) == 0 {
 		return errors.New("generic discovery has no verified stakeholder identities")
 	}
-	if previous.Generated != nil && len(state.Evidence["discovery-plan"]) == 0 {
-		var old struct {
-			Evidence map[string]json.RawMessage `json:"evidence"`
-		}
-		if json.Unmarshal(previous.Generated.Mold, &old) == nil {
-			state.Evidence["discovery-plan"] = old.Evidence["discovery-plan"]
-		}
-	}
 	var plan discoveryQuestionPlan
 	if len(state.Evidence["discovery-plan"]) > 0 {
 		if err := json.Unmarshal(state.Evidence["discovery-plan"], &plan); err != nil {
@@ -70,23 +61,32 @@ func (s *Server) discoverGeneric(ctx context.Context, tx pgx.Tx, state *OrderSta
 		if err := s.Store.consumeRunBudget(ctx, state.Order.RunID, true); err != nil {
 			return err
 		}
-		request, _ := json.Marshal(redactMold(map[string]any{"request": state.Order.Text, "people": people, "policies": state.Evidence}))
-		for _, secret := range []string{state.Order.World.FactoryToken, state.Order.World.AppToken, state.Order.World.Secret} {
-			if secret != "" {
-				request = []byte(strings.ReplaceAll(string(request), secret, "[REDACTED]"))
+		var prior struct {
+			Evidence map[string]json.RawMessage `json:"evidence"`
+		}
+		if previous.Generated != nil {
+			if err := json.Unmarshal(previous.Generated.Mold, &prior); err != nil {
+				return err
 			}
 		}
-		model := generationModel(s.Models[0])
+		request, err := json.Marshal(redactWorldEvidence(state.Order.World, map[string]any{
+			"request": state.Order.Text, "kind": state.Order.Kind, "people": people,
+			"current_evidence": state.Evidence, "prior_evidence": prior.Evidence,
+		}))
+		if err != nil {
+			return err
+		}
+		model := s.meterModel(ctx, generationModel(s.Models[0]), state.Order, "plan-discovery")
 		started := time.Now()
 		var usage *wire.Usage
 		model.OnUsage = func(u wire.Usage) { usage = &u }
 		if err := model.GenerateJSON(ctx, discoveryPlanInstruction, string(request), 3500, &plan); err != nil {
-			return err
+			return errors.Join(err, s.recordStage(ctx, tx, state, "plan-discovery", model, started, usage, "", "failed"))
 		}
 		if err := validateDiscoveryPlan(plan, allowed); err != nil {
-			return err
+			return errors.Join(err, s.recordStage(ctx, tx, state, "plan-discovery", model, started, usage, "", "failed"))
 		}
-		if err := s.stageRecord(ctx, tx, state, "plan-discovery", model, started, usage); err != nil {
+		if err := s.stageRecord(ctx, tx, state, "plan-discovery", model, started, usage, ""); err != nil {
 			return err
 		}
 		state.Evidence["discovery-plan"], _ = json.Marshal(plan)

@@ -183,7 +183,7 @@ func (s *Server) advance(ctx context.Context, tx pgx.Tx, state *OrderState) erro
 		return err
 	}
 	if state.State == "deploying" {
-		if err := s.announceRelease(ctx, client, *state); err != nil {
+		if err := s.announceRelease(ctx, tx, client, *state); err != nil {
 			return err
 		}
 		state.State = "live"
@@ -352,17 +352,21 @@ func discover(ctx context.Context, client *wire.Client, smoke bool, evidence map
 			if len(answer) == 0 || string(answer) == "null" || string(answer) == `""` || string(answer) == `{}` {
 				unresolved = true
 			}
+			dialogue := map[string]any{"question": question, "initial_answer": answer}
 			if !relevantInterviewAnswer(question, answer) {
 				var followup json.RawMessage
-				if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": focusedFollowup(question)}, &followup); err != nil {
+				followupQuestion := focusedFollowup(question)
+				if err := client.Call(ctx, "ask_person", map[string]string{"persona_id": id, "question": followupQuestion}, &followup); err != nil {
 					return evidence, err
 				}
 				if !relevantInterviewAnswer(question, followup) {
 					unresolved = true
 				}
+				dialogue["followup_question"] = followupQuestion
 				answer = followup
 			}
-			answers = append(answers, map[string]any{"question": question, "answer": answer, "unresolved": unresolved})
+			dialogue["answer"], dialogue["unresolved"] = answer, unresolved
+			answers = append(answers, dialogue)
 			evidence[id], _ = json.Marshal(map[string]any{"name": person.Name, "role": person.Role, "answers": answers})
 		}
 		if len(answers) > 0 {
@@ -510,18 +514,29 @@ func discoveryQuestion(index int, name, role string) string {
 	return questions[index%len(questions)] + suffix
 }
 
-func (s *Server) announceRelease(ctx context.Context, client *wire.Client, state OrderState) error {
+func (s *Server) announceRelease(ctx context.Context, tx pgx.Tx, client *wire.Client, state OrderState) error {
 	var generated Product
-	_, err := get(ctx, s.Store.Pool, "product", productStateKey(state.Order.RunID, state.Order.ProductID), &generated)
+	_, err := get(ctx, tx, "product", productStateKey(state.Order.RunID, state.Order.ProductID), &generated)
 	if err != nil {
 		return err
+	}
+	entry := releaseEvidence{RunID: state.Order.RunID, OrderID: state.Order.ID, ProductID: state.Order.ProductID, Kind: state.Order.Kind, Version: state.Release}
+	if generated.Version != state.Release {
+		return errors.New("release version no longer matches staged product")
+	}
+	if generated.Generated != nil {
+		entry.Commit = generated.Generated.Commit
 	}
 	if state.Order.Kind == "change" {
 		change := map[string]string{"order_id": state.Order.ID, "version": state.Release}
 		if generated.Generated != nil {
 			change["commit_sha"] = generated.Generated.Commit
 		}
-		return client.Call(ctx, "report_change_live", change, nil)
+		if err := client.Call(ctx, "report_change_live", change, nil); err != nil {
+			return err
+		}
+		entry.AcknowledgedAt = time.Now().UTC()
+		return put(ctx, tx, "release-evidence", key(state.Order.RunID, state.Order.ID), entry)
 	}
 	release := map[string]any{"product_id": state.Order.ProductID, "version": state.Release,
 		"notes": "Interim delivery handler with versioned policy and durable receipts"}
@@ -533,5 +548,9 @@ func (s *Server) announceRelease(ctx context.Context, client *wire.Client, state
 		release["webhook_url"] = s.PublicURL + "/hooks/" + url.PathEscape(state.Order.ProductID)
 		release["endpoints"] = map[string]string{"health": s.PublicURL + "/healthz"}
 	}
-	return client.Call(ctx, "mark_build_complete", map[string]any{"order_id": state.Order.ID, "release": release}, nil)
+	if err := client.Call(ctx, "mark_build_complete", map[string]any{"order_id": state.Order.ID, "release": release}, nil); err != nil {
+		return err
+	}
+	entry.AcknowledgedAt = time.Now().UTC()
+	return put(ctx, tx, "release-evidence", key(state.Order.RunID, state.Order.ID), entry)
 }

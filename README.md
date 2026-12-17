@@ -41,3 +41,29 @@ Non-Halden clients can use the gated Gemini product pipeline with `ENABLE_GENERA
 Operator controls run locally inside the factory container: `factory pause-run RUN_ID` and `factory resume-run RUN_ID`. They use the configured database; no public control endpoint is exposed. Optional `GEMINI_INPUT_USD_PER_MILLION` and `GEMINI_OUTPUT_USD_PER_MILLION` record account-specific cost estimates when both are set. Leave both empty when rates are unknown.
 
 The opt-in provider audits use synthetic data and spend no Sim Hours attempt: set `FACTORY_REAL_MODEL_AUDIT=true` and run `go test ./internal/factory -run '^TestGemini.*Audit$' -v` with the actual Gemini environment. Database integration tests must use a separate disposable database.
+
+### Export evidence for one run
+
+The running factory container can export the selected run's evidence from PostgreSQL. Use its real run ID and a fresh output directory.
+
+```sh
+mkdir run-evidence
+docker compose exec -T factory factory export-evidence RUN_ID > run-evidence.tar
+tar -xf run-evidence.tar -C run-evidence
+```
+
+The archive contains the stage ledger, available interview answers, recorded release acknowledgements and completed delivery metadata. It excludes customer payloads, model prompts, private examiner cases and receipt summaries. Review the interview text before sharing it. The exporter removes structured credential fields and known order credentials. Use the original Sim Hours debrief for missed deliveries and historical records that predate the new capture fields. See `RELEASES.md`, `RESULTS.md` and `CLAIMS.md` for how to prepare the repository submission.
+
+### Give reviewers a product repository
+
+For an acknowledged generated release, use the run ID and the order ID from `ledger/releases.jsonl`:
+
+```sh
+docker compose exec -T factory factory export-product RUN_ID ORDER_ID > product.bundle
+git clone --branch release-COMMIT_SHA product.bundle review-product
+git -C review-product rev-parse HEAD
+```
+
+Replace `COMMIT_SHA` with the full recorded SHA. The command streams that pinned commit and its Git ancestry. Review the mold and history before sharing. Give the reviewer the bundle as an attachment where permitted, or publish its release branch to a private product repository and invite the reviewers. The bundle itself grants no access to a hosted repository. Releases that predate this capture and the built-in Halden product have no matching export record.
+
+`ledger/model-attempts.jsonl` records one row per provider exchange, including retries. Group rows by `call_id` and sort by `attempt.number`. Use this file for provider totals and the stages ledger for duration and outcomes. Adding token costs from both files would double-count successful calls. Null attempt cost means the provider omitted usage or pricing was unavailable. The ledger records estimates from configured prices, not provider charges.

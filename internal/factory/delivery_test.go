@@ -30,7 +30,7 @@ func TestDeterministicClassificationHandlesNegationAndRisk(t *testing.T) {
 
 func TestExtractFallsBackWithoutModels(t *testing.T) {
 	server := &Server{}
-	facts, err := server.extract(context.Background(), "Order 12345: unused tent, please refund")
+	facts, err := server.extract(context.Background(), "Order 12345: unused tent, please refund", Order{})
 	if err != nil {
 		t.Fatal(err)
 	}

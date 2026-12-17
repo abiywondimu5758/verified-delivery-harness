@@ -42,6 +42,7 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 	modelCalls, worldEffects, announcements, practiceEffects := 0, 0, 0, 0
 	breakBuild := false
 	failBuilderOnce := true
+	changeQuestions := 0
 	httpClient := &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "simhours.example" {
 			var body map[string]any
@@ -68,7 +69,14 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 				answer = map[string]any{"program": broken}
 			}
 			if isPlanner {
-				answer = map[string]any{"questions": []map[string]any{{"persona_id": "operations", "question": "Which date does schedule.daily send in report_send?"}}}
+				question := "Which date does schedule.daily send in report_send?"
+				if strings.Contains(string(raw), "confirmed revision") {
+					if !strings.Contains(string(raw), "prior_evidence") || !strings.Contains(string(raw), "No financial actions") {
+						t.Fatal("change planner did not receive prior evidence")
+					}
+					question = "When does this revision take effect for a queued report?"
+				}
+				answer = map[string]any{"questions": []map[string]any{{"persona_id": "operations", "question": question}}}
 			} else if isExaminer {
 				answer = map[string]any{"cases": cases}
 			} else if strings.Contains(string(raw), "approval boundary") {
@@ -94,6 +102,9 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 			case "view":
 				result = map[string]any{"brief": "Send daily reports", "people": []map[string]any{{"id": "operations"}}, "world": map[string]any{"factory_token": "must-never-leave-world"}}
 			case "ask_person":
+				if strings.Contains(string(call.Arguments), "queued report") {
+					changeQuestions++
+				}
 				result = map[string]any{"reply": "schedule.daily provides virtual_now; call report_send with that date. Return handled and summary Sent. No financial actions."}
 			case "mark_build_complete", "report_change_live":
 				announcements++
@@ -129,12 +140,18 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var failedStages int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM factory_state WHERE namespace='stage-ledger'
+		AND value->>'run_id'=$1 AND value->>'outcome'='failed' AND value->>'stage'='build-and-gate'`, run).Scan(&failedStages); err != nil || failedStages != 1 {
+		t.Fatalf("failed build was not recorded: %d, %v", failedStages, err)
+	}
 	for i := 0; i < 3; i++ {
 		if i > 0 {
 			state.Order.ID = fmt.Sprintf("change-%d", i)
 			state.Order.Kind = "change"
 			state.Order.Text = "Continue daily reports under this confirmed revision"
 			state.State = "queued"
+			state.Evidence = nil
 		}
 		err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) })
 		if err != nil {
@@ -150,7 +167,7 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 			t.Fatal("release not live")
 		}
 	}
-	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 8 || practiceEffects != 3 {
+	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 10 || practiceEffects != 3 || changeQuestions != 2 {
 		t.Fatal("change lifecycle", state.Release, announcements, modelCalls)
 	}
 	args, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-1", Kind: "schedule.daily", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
