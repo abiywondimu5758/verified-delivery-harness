@@ -97,6 +97,12 @@ func relayCall(item relay.Item) (string, wire.Call, error) {
 	if item.Tool != "" {
 		args := item.Arguments
 		if len(args) == 0 {
+			args = item.Args
+		}
+		if len(args) == 0 {
+			args = item.Input
+		}
+		if len(args) == 0 {
 			args = item.Payload
 		}
 		return "tools/call", wire.Call{Name: item.Tool, Arguments: args}, nil

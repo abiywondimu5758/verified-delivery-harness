@@ -25,6 +25,8 @@ type Item struct {
 	Payload   json.RawMessage `json:"payload"`
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
 }
 
 type API interface {

@@ -22,3 +22,11 @@ func TestRelayCallMCPWrappedEnvelope(t *testing.T) {
 		t.Fatalf("wrapped relay call = %q %#v, %v", method, call, err)
 	}
 }
+
+func TestRelayCallNativeArgsEnvelope(t *testing.T) {
+	item := relay.Item{Tool: "order_status", Args: json.RawMessage(`{"order_id":"o1"}`)}
+	_, call, err := relayCall(item)
+	if err != nil || call.Name != "order_status" || string(call.Arguments) != `{"order_id":"o1"}` {
+		t.Fatalf("native args relay call = %#v, %v", call, err)
+	}
+}
