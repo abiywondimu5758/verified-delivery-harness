@@ -130,6 +130,7 @@ func run(logger *slog.Logger) error {
 		if err := rc.MCP.Initialize(startup); err != nil {
 			return fmt.Errorf("relay initialize: %w", err)
 		}
+		rc.Log = logger
 		workers.Go(func() {
 			dispatch := func(ctx context.Context, item relay.Item) (any, error) {
 				out, err := service.HandleRelay(ctx, item)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -32,18 +33,30 @@ type API interface {
 	Reply(context.Context, string, any, error) error
 }
 
-type Client struct{ MCP *wire.Client }
+type Client struct {
+	MCP *wire.Client
+	Log *slog.Logger
+}
+
+func (c Client) log(msg string, args ...any) {
+	if c.Log != nil {
+		c.Log.Info(msg, args...)
+	}
+}
 
 func (c Client) Next(ctx context.Context, wait int) (Item, error) {
 	var envelope struct {
 		Item *Item `json:"item"`
 	}
 	if err := c.MCP.Call(ctx, "endpoint_inbox_next", map[string]any{"wait_s": wait}, &envelope); err != nil {
+		c.log("relay poll failed", "wait_s", wait, "reason", err.Error())
 		return Item{}, err
 	}
 	if envelope.Item == nil {
+		c.log("relay poll", "wait_s", wait, "item", false)
 		return Item{}, nil
 	}
+	c.log("relay item received", "message_id", envelope.Item.MessageID, "kind", envelope.Item.Kind, "tool", envelope.Item.Tool, "bytes", len(envelope.Item.Payload)+len(envelope.Item.Arguments)+len(envelope.Item.Data))
 	return *envelope.Item, nil
 }
 
@@ -51,7 +64,9 @@ func (c Client) Ack(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("relay message id is required")
 	}
-	return c.MCP.Call(ctx, "endpoint_inbox_ack", map[string]string{"message_id": id}, nil)
+	err := c.MCP.Call(ctx, "endpoint_inbox_ack", map[string]string{"message_id": id}, nil)
+	c.log("relay ack", "message_id", id, "ok", err == nil)
+	return err
 }
 
 func (c Client) Reply(ctx context.Context, id string, output any, callErr error) error {
@@ -66,7 +81,9 @@ func (c Client) Reply(ctx context.Context, id string, output any, callErr error)
 	} else {
 		args["output"] = output
 	}
-	return c.MCP.Call(ctx, "endpoint_reply", args, nil)
+	err := c.MCP.Call(ctx, "endpoint_reply", args, nil)
+	c.log("relay reply", "message_id", id, "ok", err == nil, "error", callErr != nil)
+	return err
 }
 
 // Run polls, claims and replies to relay items. A message is acknowledged

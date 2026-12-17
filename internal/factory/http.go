@@ -74,6 +74,9 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", 400)
 		return
 	}
+	if s.Log != nil {
+		s.Log.Info("http request received", "method", r.Method, "path", r.URL.Path, "bytes", len(body), "body_sha256", fmt.Sprintf("%x", sha256.Sum256(body)), "session", r.Header.Get("Mcp-Session-Id"))
+	}
 	if !wire.Verify(r.Header, body, s.SigningKey, time.Now()) {
 		http.Error(w, "invalid signature", 401)
 		return
