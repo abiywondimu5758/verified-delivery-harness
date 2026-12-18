@@ -32,13 +32,14 @@ func TestRelaySupervisorRecoversFromHandshakeTimeoutAndExpiredSession(t *testing
 		superviseRelay(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, 4*time.Millisecond, ready.Store, func() *relay.Client {
 			session := sessions.Add(1)
 			return &relay.Client{OnPoll: func(ok bool) {
-				ready.Store(ok)
-				if session == 3 && ok {
+				if wasReady := ready.Swap(ok); session == 3 && ok && !wasReady {
 					close(recovered)
-					cancel()
 				}
 			}, MCP: &wire.Client{URL: "https://relay.example", AllowedHost: "relay.example", Token: "fixture", HTTP: &http.Client{
 				Transport: relayTransport(func(r *http.Request) (*http.Response, error) {
+					if err := r.Context().Err(); err != nil {
+						return nil, err
+					}
 					var call wire.Request
 					_ = json.NewDecoder(r.Body).Decode(&call)
 					status, body := 200, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}`
@@ -71,6 +72,7 @@ func TestRelaySupervisorRecoversFromHandshakeTimeoutAndExpiredSession(t *testing
 	}()
 	select {
 	case <-recovered:
+		cancel()
 	case <-ctx.Done():
 		t.Fatal("supervisor failed to recover through a fresh session")
 	}
