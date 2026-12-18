@@ -25,6 +25,7 @@ type Server struct {
 	Log                                    *slog.Logger
 	StopMutations                          bool
 	RelayMode                              bool
+	RelayReady                             func() bool
 	GeneratedProducts                      bool
 	ProductRoot                            string
 }
@@ -37,7 +38,7 @@ var (
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+	health := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := s.Store.Pool.Ping(ctx); err != nil {
@@ -45,6 +46,14 @@ func (s *Server) Routes() http.Handler {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+	mux.HandleFunc("GET /healthz", health)
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if s.RelayMode && (s.RelayReady == nil || !s.RelayReady()) {
+			http.Error(w, "relay not connected", http.StatusServiceUnavailable)
+			return
+		}
+		health(w, r)
 	})
 	mux.HandleFunc("POST /mcp", s.mcp)
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })

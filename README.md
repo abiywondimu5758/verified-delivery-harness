@@ -67,3 +67,9 @@ git -C review-product rev-parse HEAD
 Replace `COMMIT_SHA` with the full recorded SHA. The command streams that pinned commit and its Git ancestry. Review the mold and history before sharing. Give the reviewer the bundle as an attachment where permitted, or publish its release branch to a private product repository and invite the reviewers. The bundle itself grants no access to a hosted repository. Releases that predate this capture and the built-in Halden product have no matching export record.
 
 `ledger/model-attempts.jsonl` records one row per provider exchange, including retries. Group rows by `call_id` and sort by `attempt.number`. Use this file for provider totals and the stages ledger for duration and outcomes. Adding token costs from both files would double-count successful calls. Null attempt cost means the provider omitted usage or pricing was unavailable. The ledger records estimates from configured prices, not provider charges.
+
+### Relay liveness and readiness
+
+`/healthz` checks the running factory and its database. `/readyz` also requires a successful Relay inbox poll when Relay is configured. A Relay disconnect can therefore return HTTP 204 on `/healthz` and HTTP 503 on `/readyz`.
+
+The Relay worker retries with a fresh MCP session and bounded backoff. The Docker health check uses `/healthz` so a Relay outage does not force a process restart. Before a run, require `/readyz` and the Sim Hours endpoint's **Check health** to pass.

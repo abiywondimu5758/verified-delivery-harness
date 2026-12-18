@@ -78,8 +78,9 @@ type API interface {
 var ErrNotClaimed = errors.New("relay item was not claimed")
 
 type Client struct {
-	MCP *wire.Client
-	Log *slog.Logger
+	MCP    *wire.Client
+	Log    *slog.Logger
+	OnPoll func(bool)
 }
 
 func (c Client) log(msg string, args ...any) {
@@ -92,7 +93,11 @@ func (c Client) Next(ctx context.Context, wait int) (Item, error) {
 	var envelope struct {
 		Item *Item `json:"item"`
 	}
-	if err := c.MCP.Call(ctx, "endpoint_inbox_next", map[string]any{"wait_s": wait}, &envelope); err != nil {
+	err := c.MCP.Call(ctx, "endpoint_inbox_next", map[string]any{"wait_s": wait}, &envelope)
+	if c.OnPoll != nil {
+		c.OnPoll(err == nil)
+	}
+	if err != nil {
 		c.log("relay poll failed", "wait_s", wait, "reason", err.Error())
 		return Item{}, err
 	}

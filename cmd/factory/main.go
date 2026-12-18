@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -147,10 +148,22 @@ func run(logger *slog.Logger) error {
 			models = append(models, model)
 		}
 	}
+	var relayReady atomic.Bool
+	relayHost := env("SIMHOURS_RELAY_HOST", "simhours.10academy.org")
+	var relayTemplate *relay.Client
+	if relayMode {
+		if err := wire.ValidateURL(relayURL, relayHost); err != nil {
+			return errors.New("invalid Sim Hours Relay URL")
+		}
+		relayTemplate, err = relay.New(relayURL, relayKey, relayHost)
+		if err != nil {
+			return err
+		}
+	}
 	service := &factory.Server{Store: store, WorldHost: env("SIMHOURS_WORLD_HOST", "simhours.10academy.org"),
 		ProductRoot: env("PRODUCT_REPOSITORY_ROOT", "/var/lib/factory/products"),
 		PublicURL:   public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
-		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode, GeneratedProducts: os.Getenv("ENABLE_GENERATED_PRODUCTS") == "true"}
+		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode, RelayReady: relayReady.Load, GeneratedProducts: os.Getenv("ENABLE_GENERATED_PRODUCTS") == "true"}
 	handler := service.Routes()
 	// Leave database capacity for the worker, health checks and durable plans.
 	slots := make(chan struct{}, 10)
@@ -177,15 +190,6 @@ func run(logger *slog.Logger) error {
 		workers.Go(func() { service.WorkGeneratedEvents(base) })
 	}
 	if relayMode {
-		host := env("SIMHOURS_RELAY_HOST", "simhours.10academy.org")
-		rc, err := relay.New(relayURL, relayKey, host)
-		if err != nil {
-			return err
-		}
-		if err := rc.MCP.Initialize(startup); err != nil {
-			return fmt.Errorf("relay initialize: %w", err)
-		}
-		rc.Log = logger
 		workers.Go(func() {
 			dispatch := func(ctx context.Context, item relay.Item) (any, error) {
 				out, err := service.HandleRelay(ctx, item)
@@ -194,10 +198,19 @@ func run(logger *slog.Logger) error {
 				}
 				return out, err
 			}
-			if err := relay.RunConcurrent(base, rc, dispatch, 8); err != nil && base.Err() == nil {
-				logger.Error("relay stopped", "reason", err.Error())
-				cancel()
-			}
+			superviseRelay(base, logger, time.Second, 30*time.Second, relayReady.Store, func() *relay.Client {
+				// Fresh wire client prevents an expired session ID crossing reconnects.
+				rc := *relayTemplate
+				mcp := *relayTemplate.MCP
+				rc.MCP = &mcp
+				rc.Log = logger
+				rc.OnPoll = func(ok bool) {
+					if wasReady := relayReady.Swap(ok); ok && !wasReady {
+						logger.Info("relay ready")
+					}
+				}
+				return &rc
+			}, dispatch)
 		})
 	}
 	errCh := make(chan error, 1)
