@@ -91,21 +91,19 @@ func run(logger *slog.Logger) error {
 	public := strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/")
 	relayURL, relayKey := os.Getenv("SIMHOURS_RELAY_URL"), os.Getenv("SIMHOURS_RELAY_KEY")
 	relayMode := relayURL != "" || relayKey != ""
+	if relayMode && (relayURL == "" || relayKey == "") {
+		return errors.New("SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY are both required")
+	}
+	signingSecret := os.Getenv("SIMHOURS_SIGNING_SECRET")
 	var secret []byte
-	if relayMode {
-		if relayURL == "" || relayKey == "" {
-			return errors.New("SIMHOURS_RELAY_URL and SIMHOURS_RELAY_KEY are both required")
-		}
-	} else {
-		address, err := url.Parse(public)
-		if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
-			address.Path != "" || address.RawQuery != "" || address.Fragment != "" || (address.Port() != "" && address.Port() != "443" && address.Port() != "8443") {
-			return errors.New("PUBLIC_BASE_URL must be an HTTPS origin on port 443 or 8443")
-		}
-		var decodeErr error
-		secret, decodeErr = wire.DecodeSecret(os.Getenv("SIMHOURS_SIGNING_SECRET"))
-		if decodeErr != nil {
-			return decodeErr
+	if !relayMode || (public != "" && signingSecret != "") {
+		var err error
+		secret, err = httpsSigningKey(public, signingSecret)
+		if err != nil {
+			if !relayMode {
+				return err
+			}
+			logger.Warn("HTTPS health probe disabled", "reason", err)
 		}
 	}
 	if os.Getenv("DATABASE_URL") == "" {
@@ -231,6 +229,15 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	return nil
+}
+
+func httpsSigningKey(public, signingSecret string) ([]byte, error) {
+	address, err := url.Parse(public)
+	if err != nil || address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
+		address.Path != "" || address.RawQuery != "" || address.Fragment != "" || (address.Port() != "" && address.Port() != "443" && address.Port() != "8443") {
+		return nil, errors.New("PUBLIC_BASE_URL must be an HTTPS origin on port 443 or 8443")
+	}
+	return wire.DecodeSecret(signingSecret)
 }
 
 func env(key, fallback string) string {

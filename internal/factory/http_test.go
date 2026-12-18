@@ -99,3 +99,44 @@ func TestSignedContractThroughHTTP(t *testing.T) {
 		t.Fatalf("receipt count %d: %v", count, err)
 	}
 }
+
+func TestRelayModeHTTPSKeepsSignedHealthOnly(t *testing.T) {
+	key := []byte("synthetic HTTPS health key")
+	server := &Server{RelayMode: true, SigningKey: key, Version: "fixture"}
+	handler := server.Routes()
+	request := func(method, name string, signed bool) (int, string) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "id": 1,
+			"params": map[string]any{"name": name, "arguments": map[string]any{}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+		if signed {
+			stamp := strconv.FormatInt(time.Now().Unix(), 10)
+			mac := hmac.New(sha256.New, key)
+			fmt.Fprintf(mac, "test.%s.", stamp)
+			mac.Write(body)
+			req.Header.Set("webhook-id", "test")
+			req.Header.Set("webhook-timestamp", stamp)
+			req.Header.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := request("tools/call", "describe", false); code != http.StatusUnauthorized {
+		t.Fatal("unsigned health unexpectedly accepted", code)
+	}
+	if code, body := request("tools/call", "describe", true); code != http.StatusOK || !bytes.Contains([]byte(body), []byte(`"contract_version":"1"`)) {
+		t.Fatal("signed health did not reach describe", code, body)
+	}
+	if _, body := request("tools/list", "", true); !bytes.Contains([]byte(body), []byte(`"name":"describe"`)) || bytes.Contains([]byte(body), []byte("submit_order")) {
+		t.Fatal("HTTPS advertised the wrong tools in Relay mode", body)
+	}
+	for _, name := range []string{"submit_order", "order_status", "deliver"} {
+		if _, body := request("tools/call", name, true); !bytes.Contains([]byte(body), []byte(`"code":-32601`)) {
+			t.Fatal("HTTPS accepted a run tool in Relay mode", name, body)
+		}
+	}
+}

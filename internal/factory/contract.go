@@ -71,8 +71,10 @@ func schema(fields map[string]any, required ...string) map[string]any {
 	return result
 }
 
+var describeTool = wire.Tool{Name: "describe", InputSchema: schema(map[string]any{})}
+
 var tools = []wire.Tool{
-	{Name: "describe", InputSchema: schema(map[string]any{})},
+	describeTool,
 	{Name: "submit_order", InputSchema: schema(map[string]any{
 		"order_id": stringType, "run_id": stringType, "product_id": stringType, "kind": map[string]any{"type": "string", "enum": []string{"new_product", "change"}},
 		"client_name": stringType, "request_text": stringType, "virtual_now": stringType,

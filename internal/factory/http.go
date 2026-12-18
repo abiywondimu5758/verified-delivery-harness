@@ -117,11 +117,19 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		response["result"] = map[string]any{}
 	case "tools/list":
-		response["result"] = map[string]any{"tools": tools}
+		advertised := tools
+		if s.RelayMode {
+			advertised = []wire.Tool{describeTool}
+		}
+		response["result"] = map[string]any{"tools": advertised}
 	case "tools/call":
 		var call wire.Call
 		if json.Unmarshal(req.Params, &call) != nil {
 			rpcError(w, req.ID, -32602, "invalid tool call")
+			return
+		}
+		if s.RelayMode && call.Name != "describe" {
+			rpcError(w, req.ID, -32601, "only describe is available over HTTPS in Relay mode")
 			return
 		}
 		budget := 4500 * time.Millisecond

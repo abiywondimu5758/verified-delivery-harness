@@ -73,3 +73,5 @@ Replace `COMMIT_SHA` with the full recorded SHA. The command streams that pinned
 `/healthz` checks the running factory and its database. `/readyz` also requires a successful Relay inbox poll when Relay is configured. A Relay disconnect can therefore return HTTP 204 on `/healthz` and HTTP 503 on `/readyz`.
 
 The Relay worker retries with a fresh MCP session and bounded backoff. The Docker health check uses `/healthz` so a Relay outage does not force a process restart. Before a run, require `/readyz` and the Sim Hours endpoint's **Check health** to pass.
+
+In Relay mode, a configured HTTPS origin and signing secret also enable signed MCP health probes on the existing HTTPS endpoint. HTTPS advertises only `describe` in that mode. Run calls still arrive through Relay.
