@@ -71,3 +71,61 @@ func TestGenericPracticeUsesActualMintedIDAndAlwaysResets(t *testing.T) {
 		t.Fatal("failed candidate sent effects or missed cleanup", resets, effects)
 	}
 }
+
+func TestPracticeDiscoverySkipsUnverifiedSearchAndKeepsOptionalFailuresNonfatal(t *testing.T) {
+	client := &wire.Client{URL: "https://fixture.example/mcp", AllowedHost: "fixture.example", Token: "fixture",
+		HTTP: &http.Client{Transport: doRequest(func(req *http.Request) (*http.Response, error) {
+			var rpc wire.Request
+			var call wire.Call
+			if json.NewDecoder(req.Body).Decode(&rpc) != nil || json.Unmarshal(rpc.Params, &call) != nil {
+				t.Fatal("unexpected request envelope")
+			}
+			if call.Name != "kitchen_get_cutoffs" || string(call.Arguments) != "{}" {
+				t.Fatalf("unexpected optional practice call: %s %s", call.Name, call.Arguments)
+			}
+			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"isError": true}}), nil
+		})}}
+	var schemas map[string]map[string]any
+	// Search schemas match the existing Larkspur run tools/list response.
+	// The cutoff response is synthetic.
+	if err := json.Unmarshal([]byte(`{
+		"helpdesk_search":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":200}},"required":["query"],"additionalProperties":false},
+		"orders_search":{"type":"object","properties":{"customer":{"type":"string","minLength":1,"maxLength":200}},"required":["customer"],"additionalProperties":false},
+		"kitchen_get_cutoffs":{"type":"object","properties":{}}
+	}`), &schemas); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := observePractice(context.Background(), client, schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, ok := observed["unavailable"].(map[string]string)
+	if !ok || len(missing) != 3 || missing["kitchen_get_cutoffs"] != "optional practice read failed" ||
+		missing["helpdesk_search"] != "skipped: no verified practice search query" {
+		t.Fatalf("missing observations not reported: %+v", observed)
+	}
+	if _, ok := observed["kitchen_get_cutoffs"]; ok {
+		t.Fatal("tool error was recorded as an observation")
+	}
+}
+
+func TestPracticeDiscoveryChecksEmptyObjectAgainstSchema(t *testing.T) {
+	for _, tc := range []struct {
+		schema string
+		want   bool
+	}{
+		{`{"type":"object","properties":{},"required":[]}`, true},
+		{`{"type":"object","required":["date"]}`, false},
+		{`{"type":"object","minProperties":1}`, false},
+		{`{"type":"object","oneOf":[{"required":["query"]}]}`, false},
+		{`{"required":[]}`, false},
+	} {
+		var schema map[string]any
+		if err := json.Unmarshal([]byte(tc.schema), &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := supportsEmptyPracticeArgs(schema); got != tc.want {
+			t.Errorf("supportsEmptyPracticeArgs(%s) = %v, want %v", tc.schema, got, tc.want)
+		}
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 	"time"
 
@@ -13,90 +12,60 @@ import (
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
 )
 
-// Only documented read operations are probed. Values are observations, never
-// assumed fixtures; failed probes are not silently treated as business facts.
+// Discovery probes add optional observations to the brief and interviews.
+// A search needs an evidenced query; missing samples must never become facts.
 func observePractice(ctx context.Context, client *wire.Client, schemas map[string]map[string]any) (map[string]any, error) {
 	observed := map[string]any{}
-	svc := services{client: client, schemas: schemas}
-	for _, name := range []string{"helpdesk_search", "orders_search", "kitchen_get_cutoffs"} {
-		def, ok := schemas[name]
-		if !ok {
-			continue
-		}
-		args := map[string]any{}
-		supported := true
-		if required, ok := def["required"].([]any); ok {
-			for _, raw := range required {
-				field, ok := raw.(string)
-				if !ok || field != "query" {
-					supported = false
-					break
-				}
-				props, _ := def["properties"].(map[string]any)
-				p, _ := props[field].(map[string]any)
-				if p["type"] != "string" {
-					supported = false
-					break
-				}
-				args[field] = ""
-			}
-		}
-		if !supported {
-			continue
-		}
-		var result any
-		if err := svc.call(ctx, name, args, &result); err != nil {
-			return nil, err
-		}
-		observed[name] = result
-	}
-	// Read a bounded sample of tickets using IDs actually returned by search.
-	if results, ok := observed["helpdesk_search"]; ok {
-		ids := collectSampleIDs(results)
-		if len(ids) > 3 {
-			ids = ids[:3]
-		}
-		props, _ := schemas["helpdesk_get_ticket"]["properties"].(map[string]any)
-		if _, ok := props["ticket_id"]; ok {
-			for _, id := range ids {
-				var result any
-				if err := svc.call(ctx, "helpdesk_get_ticket", map[string]any{"ticket_id": id}, &result); err != nil {
-					return nil, err
-				}
-				observed["ticket:"+id] = result
-			}
+	unavailable := map[string]string{}
+	for _, name := range []string{"helpdesk_search", "orders_search"} {
+		if _, exists := schemas[name]; exists {
+			unavailable[name] = "skipped: no verified practice search query"
 		}
 	}
-	return observed, nil
+	const cutoffTool = "kitchen_get_cutoffs"
+	if def, exists := schemas[cutoffTool]; exists {
+		if supportsEmptyPracticeArgs(def) {
+			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			var result any
+			err := client.Call(probeCtx, cutoffTool, map[string]any{}, &result)
+			cancel()
+			if err == nil {
+				observed[cutoffTool] = result
+			} else {
+				unavailable[cutoffTool] = "optional practice read failed"
+			}
+		} else {
+			unavailable[cutoffTool] = "skipped: schema does not explicitly support an empty object"
+		}
+	}
+	if len(unavailable) != 0 {
+		observed["unavailable"] = unavailable
+	}
+	return observed, ctx.Err()
 }
 
-func collectSampleIDs(v any) []string {
-	ids := map[string]bool{}
-	var visit func(any)
-	visit = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, value := range x {
-				if k == "ticket_id" {
-					if id, ok := value.(string); ok && safeID.MatchString(id) {
-						ids[id] = true
-					}
-				}
-				visit(value)
-			}
-		case []any:
-			for _, value := range x {
-				visit(value)
-			}
+func supportsEmptyPracticeArgs(schema map[string]any) bool {
+	if schema["type"] != "object" {
+		return false
+	}
+	// Accept only the simple object schema whose constraints we can evaluate.
+	for key := range schema {
+		switch key {
+		case "$schema", "type", "title", "description", "properties", "required", "additionalProperties":
+		default:
+			return false
 		}
 	}
-	visit(v)
-	out := []string{}
-	for id := range ids {
-		out = append(out, id)
+	switch required := schema["required"].(type) {
+	case nil:
+		return true
+	case []any:
+		return len(required) == 0
+	case []string:
+		return len(required) == 0
+	default:
+		return false
 	}
-	sort.Strings(out)
-	return out
 }
 
 // Smoke at the actual frozen build clock against the factory-token practice

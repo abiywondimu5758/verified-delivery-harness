@@ -94,7 +94,7 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 		case "initialize":
 			result = map[string]any{"protocolVersion": "2025-06-18"}
 		case "tools/list":
-			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []wire.Tool{{Name: "practice_reset", InputSchema: schema(map[string]any{})}, {Name: "report_send", InputSchema: schema(map[string]any{"date": stringType, "idempotency_key": stringType}, "date")}}}}), nil
+			return mockResponse(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"tools": []wire.Tool{{Name: "practice_reset", InputSchema: schema(map[string]any{})}, {Name: "helpdesk_search", InputSchema: schema(map[string]any{"query": stringType}, "query")}, {Name: "report_send", InputSchema: schema(map[string]any{"date": stringType, "idempotency_key": stringType}, "date")}}}}), nil
 		case "tools/call":
 			var call wire.Call
 			_ = json.Unmarshal(request.Params, &call)
@@ -109,6 +109,8 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 			case "mark_build_complete", "report_change_live":
 				announcements++
 				result = map[string]any{"ok": true}
+			case "helpdesk_search":
+				t.Fatal("build sent a practice search without a verified query")
 			case "practice_reset":
 				result = map[string]any{"reset": true}
 			case "report_send":
