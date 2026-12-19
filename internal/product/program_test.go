@@ -25,9 +25,9 @@ func expenseProgram(t *testing.T) Program {
 }
 func expenseCases() []Case {
 	return []Case{
-		{Name: "approval boundary", Kind: "expense.created", Input: map[string]any{"payload": map[string]any{"id": "e1", "cents": float64(15000)}}, Calls: []ExpectedCall{{"expense_pay", map[string]any{"expense_id": "e1", "cents": float64(15000)}, map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Paid within authority"}},
+		{Name: "approval boundary", Kind: "expense.created", Input: map[string]any{"payload": map[string]any{"id": "e1", "cents": float64(15000)}}, Calls: []ExpectedCall{{Tool: "expense_pay", Args: map[string]any{"expense_id": "e1", "cents": float64(15000)}, Result: map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Paid within authority"}},
 		{Name: "above limit", Kind: "expense.created", Input: map[string]any{"payload": map[string]any{"id": "e2", "cents": float64(15001)}}, Output: map[string]any{"status": "deferred", "summary": "Human approval required"}},
-		{Name: "scheduled task", Kind: "schedule.daily", Input: map[string]any{"virtual_now": "2026-12-17T12:00:00Z"}, Calls: []ExpectedCall{{"report_send", map[string]any{"date": "2026-12-17T12:00:00Z"}, map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Daily report sent"}},
+		{Name: "scheduled task", Kind: "schedule.daily", Input: map[string]any{"virtual_now": "2026-12-17T12:00:00Z"}, Calls: []ExpectedCall{{Tool: "report_send", Args: map[string]any{"date": "2026-12-17T12:00:00Z"}, Result: map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Daily report sent"}},
 	}
 }
 func TestNonHaldenWorkflowsAndExaminerMutation(t *testing.T) {

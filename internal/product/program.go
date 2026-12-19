@@ -339,6 +339,23 @@ func eval(v any, env map[string]any, depth int) (any, error) {
 			if !ok {
 				return nil, errors.New("operator args must be array")
 			}
+			if op == "if" {
+				if len(args) != 3 {
+					return nil, errors.New("if requires a condition and two branches")
+				}
+				v, err := eval(args[0], env, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				yes, ok := v.(bool)
+				if !ok {
+					return nil, errors.New("if condition must be boolean")
+				}
+				if yes {
+					return eval(args[1], env, depth+1)
+				}
+				return eval(args[2], env, depth+1)
+			}
 			if op == "and" || op == "or" {
 				if len(args) != 2 {
 					return nil, errors.New("boolean operator needs two arguments")
@@ -440,14 +457,14 @@ func operation(op string, a []any) (any, error) {
 	if op == "eq" {
 		return reflect.DeepEqual(a[0], a[1]), nil
 	}
-	if op == "concat" || op == "contains" || op == "date_days" || op == "date_in_zone" {
+	if op == "concat" || op == "contains" || op == "date_days" || op == "date_in_zone" || op == "iso_week" {
 		l, ok := a[0].(string)
 		r, ok2 := a[1].(string)
 		if !ok || !ok2 {
 			return nil, errors.New("string operands required")
 		}
 		switch op {
-		case "date_in_zone":
+		case "date_in_zone", "iso_week":
 			v, err := time.Parse(time.RFC3339, l)
 			if err != nil {
 				return nil, errors.New("invalid timestamp")
@@ -455,6 +472,10 @@ func operation(op string, a []any) (any, error) {
 			zone, err := time.LoadLocation(r)
 			if err != nil {
 				return nil, errors.New("invalid timezone")
+			}
+			if op == "iso_week" {
+				year, week := v.In(zone).ISOWeek()
+				return fmt.Sprintf("%04d-W%02d", year, week), nil
 			}
 			return v.In(zone).Format("2006-01-02"), nil
 		case "concat":

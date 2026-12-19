@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -23,6 +24,30 @@ type ExpectedCall struct {
 	Tool   string         `json:"tool"`
 	Args   map[string]any `json:"args"`
 	Result any            `json:"result"`
+	// Only the host may install a field comparator after schema validation.
+	CheckSummary func(string) bool `json:"-"`
+}
+
+func (call ExpectedCall) Differences(args map[string]any) []string {
+	var fields []string
+	for k, want := range call.Args {
+		got, ok := args[k]
+		if k == "summary" && call.CheckSummary != nil {
+			if s, isString := got.(string); isString && call.CheckSummary(s) {
+				continue
+			}
+		} else if ok && reflect.DeepEqual(got, want) {
+			continue
+		}
+		fields = append(fields, k)
+	}
+	for k := range args {
+		if _, ok := call.Args[k]; !ok {
+			fields = append(fields, k)
+		}
+	}
+	sort.Strings(fields)
+	return fields
 }
 
 func ValidateCases(cases []Case) error {
@@ -61,43 +86,58 @@ func Check(ctx context.Context, p Program, cases []Case) error {
 		return err
 	}
 	covered := map[string]bool{}
+	var failures []string
+	first := ""
 	for _, c := range cases {
 		covered[c.Kind] = true
-		n := 0
-		got, err := p.Run(ctx, c.Kind, c.Input, func(_ context.Context, tool string, args map[string]any) (any, error) {
-			if n >= len(c.Calls) {
-				return nil, errors.New("unexpected effect")
+		if err := checkCase(ctx, p, c); err != nil {
+			if len(failures) == 0 {
+				first = c.Name
 			}
-			want := c.Calls[n]
-			n++
-			if tool != want.Tool {
-				return nil, fmt.Errorf("effect %d calls %s; examiner expects %s", n, tool, want.Tool)
-			}
-			if !reflect.DeepEqual(args, want.Args) {
-				return nil, fmt.Errorf("effect %d arguments differ for %s", n, tool)
-			}
-			return want.Result, nil
-		})
-		if err != nil {
-			return fmt.Errorf("examiner case %s: %w", c.Name, err)
+			failures = append(failures, c.Kind+" "+err.Error())
 		}
-		matches := true
-		for field, want := range c.Output {
-			if !reflect.DeepEqual(got[field], want) {
-				matches = false
-			}
-		}
-		if n != len(c.Calls) {
-			return fmt.Errorf("examiner case %s: missing effect %d: %s", c.Name, n+1, c.Calls[n].Tool)
-		}
-		if !matches {
-			return fmt.Errorf("examiner case %s: receipt differs on asserted fields", c.Name)
-		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("examiner case %s: %s", first, strings.Join(failures, " | "))
 	}
 	for kind := range p.Workflows {
 		if !covered[kind] {
 			return fmt.Errorf("workflow %s has no examiner coverage", kind)
 		}
+	}
+	return nil
+}
+
+func checkCase(ctx context.Context, p Program, c Case) error {
+	n := 0
+	got, err := p.Run(ctx, c.Kind, c.Input, func(_ context.Context, tool string, args map[string]any) (any, error) {
+		if n >= len(c.Calls) {
+			return nil, fmt.Errorf("unexpected effect %s", tool)
+		}
+		want := c.Calls[n]
+		n++
+		if tool != want.Tool {
+			return nil, fmt.Errorf("effect %d calls %s; examiner expects %s", n, tool, want.Tool)
+		}
+		if fields := want.Differences(args); len(fields) > 0 {
+			return nil, fmt.Errorf("effect %d arguments differ for %s (fields %s)", n, tool, strings.Join(fields, ", "))
+		}
+		return want.Result, nil
+	})
+	if err != nil {
+		return err
+	}
+	matches := true
+	for field, want := range c.Output {
+		if !reflect.DeepEqual(got[field], want) {
+			matches = false
+		}
+	}
+	if n != len(c.Calls) {
+		return fmt.Errorf("missing effect %d: %s", n+1, c.Calls[n].Tool)
+	}
+	if !matches {
+		return errors.New("receipt differs on asserted fields")
 	}
 	return nil
 }

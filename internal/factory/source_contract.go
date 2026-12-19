@@ -41,7 +41,14 @@ func makeSourceContract(view map[string]any, evidence map[string]json.RawMessage
 		contract.Sources["request"] = order.Text
 	}
 	for key, raw := range evidence {
-		if strings.HasPrefix(key, "interview:") || strings.HasPrefix(key, "policy:") {
+		if strings.HasPrefix(key, "interview:") {
+			var interview struct {
+				Answer json.RawMessage `json:"answer"`
+			}
+			if json.Unmarshal(raw, &interview) == nil && len(interview.Answer) > 0 {
+				contract.Sources[key] = string(interview.Answer)
+			}
+		} else if strings.HasPrefix(key, "policy:") {
 			contract.Sources[key] = string(raw)
 		}
 	}

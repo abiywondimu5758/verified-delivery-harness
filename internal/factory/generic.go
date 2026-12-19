@@ -258,22 +258,23 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if err != nil {
 		return Product{}, err
 	}
-	if !cached || exam.MoldHash != source || validateExam(exam.Cases, schemas, practiceAvailable, state.Order.Now) != nil || validateExamKinds(exam.Cases, kinds) != nil || validateCaseEvidence(exam.Cases, contract) != nil || validateRequirements(exam, contract) != nil {
+	if !cached || exam.MoldHash != source || validateExam(exam.Cases, schemas, practiceAvailable, state.Order.Now) != nil || validateExamKinds(exam.Cases, kinds) != nil || validateCaseEvidence(exam.Cases, contract) != nil || validateRequirements(exam, contract) != nil || validateTargets(exam.Cases) != nil {
 		if err := s.Store.reserveGeneration(ctx, state.Order, 1); err != nil {
 			return Product{}, err
 		}
-		instruction := examinerInstruction + examinerRequirementsInstruction
+		instruction, index := examPrompt(contract)
 		if practiceAvailable {
-			instruction += " Required before building: include at least one evidenced non-webhook case at the exact build clock."
+			instruction += practiceInstruction(state.Order.Now)
 		}
 		if state.ExamFeedback != "" {
 			instruction += " Correct the prior validation failure: " + state.ExamFeedback
 		}
 		var raw json.RawMessage
-		if err := model.GenerateJSON(ctx, instruction, string(mold), 10000, &raw); err != nil {
+		if err := model.GenerateJSON(ctx, instruction, string(generationMold(mold, safeExcerpts(index, state.Order.World))), 10000, &raw); err != nil {
 			return Product{}, errors.Join(err, s.recordStage(ctx, tx, state, "examine", model, started, examUsage, "", "failed"))
 		}
 		generated, err := decodeExamination(raw)
+		resolveQuotes(generated, index)
 		if err == nil {
 			err = validateExam(generated.Cases, schemas, practiceAvailable, state.Order.Now)
 		}
@@ -285,6 +286,9 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 		}
 		if err == nil {
 			err = validateRequirements(generated, contract)
+		}
+		if err == nil {
+			err = validateTargets(generated.Cases)
 		}
 		if err != nil {
 			state.ExamFeedback = err.Error()
@@ -318,8 +322,8 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 			buildErr = errors.Join(buildErr, s.recordStage(ctx, tx, state, stage, builder, builderStarted, builderUsage, "", "failed"))
 		}
 	}()
-	request := builderPayloadWithRequirements(mold, state.Draft, state.BuildFeedback, exam.Requirements)
-	if err := builder.GenerateJSON(ctx, builderInstruction, request, 12000, &raw); err != nil {
+	request := builderPayloadWithRequirements(generationMold(mold, nil), state.Draft, state.BuildFeedback, exam.Requirements)
+	if err := builder.GenerateJSON(ctx, builderInstruction+argumentRules+approvalArguments+reportRules(contract)+argumentHints(exam.Cases), request, 12000, &raw); err != nil {
 		state.BuildFeedback = "Previous generation failed. Emit only the exact documented program and step keys, with valid JSON types."
 		return Product{}, err
 	}
@@ -332,6 +336,7 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 		state.BuildFeedback = err.Error()
 		return Product{}, err
 	}
+	bindScheduledPeriod(program, contract)
 	if err := program.Validate(schemas); err != nil {
 		state.BuildFeedback = "Static validation failed: " + err.Error() + ". Repair using only the supplied tool schemas and step grammar."
 		return Product{}, err
@@ -358,6 +363,7 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 			}
 		}
 	}
+	prepareReportChecks(exam.Cases, schemas, contract)
 	if err := product.Check(ctx, program, exam.Cases); err != nil {
 		state.BuildFeedback = gateFeedback(err)
 		return Product{}, err

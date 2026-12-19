@@ -134,7 +134,8 @@ func (s *Server) executePracticeCase(ctx context.Context, client *wire.Client, s
 		}
 		want := c.Calls[n]
 		n++
-		if name != want.Tool || !reflect.DeepEqual(args, replace(want.Args)) {
+		want.Args = replace(want.Args).(map[string]any)
+		if name != want.Tool || len(want.Differences(args)) != 0 {
 			return nil, fmt.Errorf("practice step %s differs from examiner expectations", name)
 		}
 		switch name {
