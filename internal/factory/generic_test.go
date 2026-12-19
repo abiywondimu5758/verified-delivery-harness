@@ -146,7 +146,7 @@ func testLifecycleMode(t *testing.T, recovery, worker bool) {
 			switch call.Name {
 			case "view":
 				views++
-				result = map[string]any{"poll_number": views, "brief": "Send daily reports", "people": []map[string]any{{"id": "operations"}}, "world": map[string]any{"factory_token": "must-never-leave-world"}}
+				result = map[string]any{"poll_number": views, "brief": "Send daily reports", "scenario": map[string]any{"instruction_md": "The job is `schedule.daily`."}, "people": []map[string]any{{"id": "operations"}}, "world": map[string]any{"factory_token": "must-never-leave-world"}}
 			case "ask_person":
 				if strings.Contains(string(call.Arguments), "queued report") {
 					changeQuestions++

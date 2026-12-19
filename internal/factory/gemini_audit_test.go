@@ -61,3 +61,57 @@ func TestGeminiGeneratedProgramAudit(t *testing.T) {
 		t.Fatal("unbounded generated application")
 	}
 }
+
+// Exercise the actual provider across the two independent prompts. This is an
+// interface audit with a deliberately simple business rule and no world client.
+func TestGeminiFourKindInterface(t *testing.T) {
+	if os.Getenv("FACTORY_REAL_MODEL_AUDIT") != "true" {
+		t.Skip("requires real provider opt-in")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	m := generationModel(wire.Model{Provider: "gemini", Name: os.Getenv("GEMINI_MODEL"), Key: os.Getenv("GEMINI_API_KEY")})
+	now := time.Date(2026, 12, 19, 18, 0, 0, 0, time.UTC)
+	view := map[string]any{"scenario": map[string]any{"instruction_md": "Deliveries use `ticket.created` and `schedule.packing_report`. Approval decisions and refund settlements reach your app as signed webhooks."}}
+	kinds := deliveryKinds(view, Order{}, Product{})
+	mold, err := json.Marshal(map[string]any{"request": "Synthetic routing-only audit. For every kind acknowledge with status handled and no other actions. No monetary decisions or state changes. Stable identity is payload.ticket_id, virtual_now for the scheduled period, payload.approval_id or payload.refund_id respectively. Use the supplied IDs and build clock for the practice case.", "virtual_now": now, "view": view, "delivery_kinds": kinds, "tool_schemas": map[string]any{}, "evidence": map[string]string{"ticket_id": "t1", "approval_id": "a1", "refund_id": "r1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw json.RawMessage
+	if err := m.GenerateJSON(ctx, examinerInstruction, string(mold), 10000, &raw); err != nil {
+		t.Fatal(err)
+	}
+	cases, err := decodeCases(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExam(cases, nil, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExamKinds(cases, kinds); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.GenerateJSON(ctx, builderInstruction, builderPayload(mold, nil, ""), 12000, &raw); err != nil {
+		t.Fatal(err)
+	}
+	p, err := decodeProgram(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateProgramKinds(p, kinds); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if _, err := p.Identity(c.Kind, c.Input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := product.Check(ctx, p, cases); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("real examiner and builder passed %d cases over %v", len(cases), kinds)
+}

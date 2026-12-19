@@ -74,7 +74,7 @@ func practiceCase(now time.Time, cases []product.Case) *product.Case {
 		c := &cases[i]
 		clock, _ := c.Input["virtual_now"].(string)
 		at, err := time.Parse(time.RFC3339Nano, clock)
-		if err == nil && at.Equal(now) && !strings.HasPrefix(c.Kind, "webhook.") {
+		if err == nil && at.Equal(now) && c.Kind != "webhook" && !strings.HasPrefix(c.Kind, "webhook.") {
 			selected = c
 			break
 		}

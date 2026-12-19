@@ -86,7 +86,7 @@ func (s *Server) applyGeneratedEvent(ctx context.Context, tx pgx.Tx, item relay.
 	if _, err := runControl(ctx, tx, p.RunID); err != nil {
 		return err
 	}
-	kind := "webhook." + item.Type
+	kind := callbackKind(item.Type)
 	input, err := product.Normalize(map[string]any{"payload": item.Data})
 	if err != nil {
 		return err
