@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -68,5 +69,33 @@ func TestGenericBuilderEnvelope(t *testing.T) {
 		if _, err := decodeProgram([]byte(raw)); err == nil {
 			t.Fatal("invalid response accepted", raw)
 		}
+	}
+}
+
+func TestGenericRejectsAmbiguousJSON(t *testing.T) {
+	for _, raw := range []string{
+		`{"program":{"workflows":{},"workflows":{"job":[]},"identities":{}}}`,
+		`{"program":{},"program":{}}`,
+	} {
+		if _, err := decodeProgram([]byte(raw)); err == nil {
+			t.Fatal("duplicate JSON accepted")
+		}
+	}
+	if _, err := decodeCases([]byte(`{"cases":[],"cases":[]}`)); err == nil {
+		t.Fatal("duplicate examiner fields accepted")
+	}
+	if _, err := decodeCases([]byte(`{"cases":[]} {"cases":[]}`)); err == nil {
+		t.Fatal("multiple examiner objects accepted")
+	}
+}
+
+func TestGenericIncompleteViewCanRefresh(t *testing.T) {
+	state := OrderState{DiscoveryView: []byte(`{"progress":"waiting"}`)}
+	server := Server{}
+	if err := server.discoverGeneric(context.Background(), nil, &state, nil, Product{}, nil); err == nil {
+		t.Fatal("missing stakeholders accepted")
+	}
+	if state.DiscoveryView != nil {
+		t.Fatal("incomplete view permanently cached")
 	}
 }

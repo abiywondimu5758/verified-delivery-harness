@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/product"
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
 )
 
 type examination struct {
@@ -52,6 +54,20 @@ func validateExam(cases []product.Case, schemas map[string]map[string]any, pract
 					required = append(required, k)
 				}
 			}
+			examSchema := map[string]any{}
+			for k, v := range def {
+				examSchema[k] = v
+			}
+			examRequired := []string{}
+			for _, k := range required {
+				if k != "idempotency_key" {
+					examRequired = append(examRequired, k)
+				}
+			}
+			examSchema["required"] = examRequired
+			if err := wire.ValidateSchema(examSchema, call.Args); err != nil {
+				return errors.New("examiner arguments violate advertised schema")
+			}
 			for _, k := range required {
 				if _, ok := call.Args[k]; !ok && k != "idempotency_key" {
 					return errors.New("supply all required arguments except idempotency_key")
@@ -65,6 +81,9 @@ func validateExam(cases []product.Case, schemas map[string]map[string]any, pract
 // Accept the documented envelope or the bare program shown in the grammar.
 // Never infer workflows from an arbitrary object or merge a partial response.
 func decodeProgram(raw json.RawMessage) (product.Program, error) {
+	if err := uniqueJSON(raw); err != nil {
+		return product.Program{}, err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return product.Program{}, errors.New("expected program object")
@@ -91,6 +110,9 @@ func decodeProgram(raw json.RawMessage) (product.Program, error) {
 }
 
 func decodeCases(raw json.RawMessage) ([]product.Case, error) {
+	if err := uniqueJSON(raw); err != nil {
+		return nil, err
+	}
 	var reply struct {
 		Cases []product.Case `json:"cases"`
 	}
@@ -110,4 +132,59 @@ func gateFeedback(err error) string {
 		}
 	}
 	return base + "Recheck workflow coverage, missing fields, expression types, conditions and receipts."
+}
+
+// uniqueJSON rejects ambiguous duplicate members at every nesting level and
+// requires exactly one complete JSON value.
+func uniqueJSON(raw json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var read func() error
+	read = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				token, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := token.(string)
+				if !ok || seen[name] {
+					return errors.New("duplicate or invalid JSON member")
+				}
+				seen[name] = true
+				if err := read(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := read(); err != nil {
+					return err
+				}
+			}
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+		_, err = decoder.Token()
+		return err
+	}
+	if !json.Valid(raw) {
+		return errors.New("expected one valid JSON value")
+	}
+	if err := read(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("trailing JSON content")
+	}
+	return nil
 }

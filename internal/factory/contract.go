@@ -42,6 +42,7 @@ type Receipt struct {
 }
 
 type OrderState struct {
+	Verified      *Product                   `json:"verified,omitempty"`
 	DiscoveryView json.RawMessage            `json:"discovery_view,omitempty"`
 	ExamFeedback  string                     `json:"exam_feedback,omitempty"`
 	DraftSource   string                     `json:"draft_source,omitempty"`

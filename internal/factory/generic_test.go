@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +25,11 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 func TestGenericExamAndBuilderRecovery(t *testing.T) {
 	testLifecycle(t, true)
 }
-func testLifecycle(t *testing.T, recovery bool) {
+func TestGenericWorkerRecoveryAndPublicationRetry(t *testing.T) {
+	testLifecycleMode(t, true, true)
+}
+func testLifecycle(t *testing.T, recovery bool) { testLifecycleMode(t, recovery, false) }
+func testLifecycleMode(t *testing.T, recovery, worker bool) {
 	database := os.Getenv("FACTORY_TEST_DATABASE_URL")
 	if database == "" {
 		t.Skip("FACTORY_TEST_DATABASE_URL is unset")
@@ -172,20 +177,59 @@ func testLifecycle(t *testing.T, recovery bool) {
 		t.Fatal(err)
 	}
 	run := fmt.Sprintf("generic-audit-%d", time.Now().UnixNano())
-	state := OrderState{Order: Order{ID: "new", RunID: run, ProductID: "product-" + run, Client: "Synthetic Daily Reports", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Kind: "new_product", Text: "Send daily reports", World: World{URL: "https://simhours.example/mcp", FactoryToken: "must-never-leave-world", AppToken: "fixture", Expires: time.Now().Add(time.Hour)}}}
+	state := OrderState{State: "queued", Order: Order{ID: "new", RunID: run, ProductID: "product-" + run, Client: "Synthetic Daily Reports", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Kind: "new_product", Text: "Send daily reports", World: World{URL: "https://simhours.example/mcp", FactoryToken: "must-never-leave-world", AppToken: "fixture", Expires: time.Now().Add(time.Hour)}}}
+	defer func() {
+		_, err := pool.Exec(context.Background(), "delete from factory_state where namespace='order' and value->'order'->>'run_id'=$1", run)
+		if err != nil {
+			t.Error(err)
+		}
+	}()
+	workerStep := func() error {
+		id := orderStateKey(run, state.Order.ID)
+		if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
+			if err := put(ctx, tx, "order", id, state); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "update factory_state set updated_at=now()-interval '100 years' where namespace='order' and key=$1", id)
+			return err
+		}); err != nil {
+			return err
+		}
+		restarted := *s
+		if err := restarted.nextOrder(ctx); err != nil {
+			return err
+		}
+		found, err := get(ctx, pool, "order", id, &state)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("missing worker checkpoint")
+		}
+		return nil
+	}
 	// Persist and reload exactly as a subsequent worker transaction would.
 	failures := []string{"provider_timeout"}
 	if recovery {
 		failures = []string{"3 to 40 cases", "effect differs", "nonempty workflows", "nonempty workflows"}
 	}
 	for idx, want := range failures {
-		if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
-			if err := s.advance(ctx, tx, &state); err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("attempt %d expected %s got %v", idx+1, want, err)
+		if worker {
+			if err := workerStep(); err != nil {
+				t.Fatal(err)
 			}
-			return put(ctx, tx, "order", orderStateKey(run, "new"), state)
-		}); err != nil {
-			t.Fatal(err)
+			if !strings.Contains(state.Note, want) || state.State == "failed" {
+				t.Fatal("worker failed early", idx, state.State, state.Note)
+			}
+		} else {
+			if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error {
+				if err := s.advance(ctx, tx, &state); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("attempt %d expected %s got %v", idx+1, want, err)
+				}
+				return put(ctx, tx, "order", orderStateKey(run, "new"), state)
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		state = OrderState{}
 		if found, err := get(ctx, pool, "order", orderStateKey(run, "new"), &state); err != nil || !found {
@@ -202,9 +246,17 @@ func testLifecycle(t *testing.T, recovery bool) {
 		}
 	}
 	var publishedCommit string
+	publicationCalls := 0
 	s.PublishProduct = func(_ context.Context, root, runID, productID, commit string) (string, error) {
 		if root != s.ProductRoot || runID != run || productID != state.Order.ProductID || len(commit) != 40 {
 			t.Fatal("publication did not receive the pinned product commit")
+		}
+		publicationCalls++
+		if worker && publicationCalls == 1 {
+			return "", fmt.Errorf("synthetic Git push timeout")
+		}
+		if worker && publishedCommit != "" && state.Order.Kind == "new_product" && publishedCommit != commit {
+			t.Fatal("publication retry changed commit")
 		}
 		publishedCommit = commit
 		return "https://github.com/fixture/private-product", nil
@@ -227,16 +279,36 @@ func testLifecycle(t *testing.T, recovery bool) {
 			state.Evidence = nil
 			state.DiscoveryView = nil
 		}
-		err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) })
+		var err error
+		if worker {
+			if i == 0 {
+				if err := workerStep(); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(state.Note, "synthetic Git push timeout") {
+					t.Fatal("expected publication timeout", state.Note)
+				}
+			}
+			err = workerStep()
+		} else {
+			err = s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) })
+		}
+
 		if err != nil {
 			t.Fatal(err)
 		}
 		if state.State != "deploying" {
 			t.Fatal("gate did not stage release", state.State)
 		}
-		if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) }); err != nil {
+		if worker {
+			err = workerStep()
+		} else {
+			err = s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) })
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
+
 		if state.State != "live" {
 			t.Fatal("release not live")
 		}
@@ -271,6 +343,29 @@ func testLifecycle(t *testing.T, recovery bool) {
 	}
 	if worldEffects != 1 {
 		t.Fatal("duplicate delivery executed twice", worldEffects)
+	}
+
+	if worker {
+		var batch sync.WaitGroup
+		failures := make(chan error, 100)
+		for i := 0; i < 100; i++ {
+			batch.Add(1)
+			go func(i int) {
+				defer batch.Done()
+				_, err := s.call(ctx, fmt.Sprintf("burst-replay-%d", i), wire.Call{Name: "deliver", Arguments: args})
+				failures <- err
+			}(i)
+		}
+		batch.Wait()
+		close(failures)
+		for err := range failures {
+			if err != nil {
+				t.Fatal("burst replay", err)
+			}
+		}
+		if worldEffects != 1 {
+			t.Fatal("burst repeated effect", worldEffects)
+		}
 	}
 	// Same logical job, new transport request ID: must retain the first result.
 	replayArgs, _ := json.Marshal(Delivery{ProductID: state.Order.ProductID, ID: "daily-redelivered", Kind: "schedule.daily", Now: time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), Payload: json.RawMessage(`{}`)})
@@ -316,8 +411,9 @@ func testLifecycle(t *testing.T, recovery bool) {
 	state.Order.ID = "bad-change"
 	state.State = "queued"
 	if err := s.Store.Transaction(ctx, func(tx pgx.Tx) error { return s.advance(ctx, tx, &state) }); err == nil {
-		t.Fatal("released a candidate that failed examiner checks")
+		t.Fatal("released a bad change")
 	}
+
 	var live Product
 	found, err := get(ctx, pool, "product", productStateKey(run, state.Order.ProductID), &live)
 	if err != nil || !found || live.Version != version || announcements != wantReleases {

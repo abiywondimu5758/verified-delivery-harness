@@ -3,6 +3,7 @@ package halden
 import (
 	"fmt"
 	"time"
+	_ "time/tzdata"
 )
 
 type Facts struct {

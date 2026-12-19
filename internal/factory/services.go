@@ -78,6 +78,9 @@ func (s services) args(name string, candidates arguments) (arguments, error) {
 			return nil, fmt.Errorf("%s is missing an idempotency key parameter", name)
 		}
 	}
+	if err := wire.ValidateSchema(schema, args); err != nil {
+		return nil, err
+	}
 	return args, nil
 }
 

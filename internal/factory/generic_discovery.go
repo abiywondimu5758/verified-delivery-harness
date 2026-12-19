@@ -50,6 +50,9 @@ func (s *Server) discoverGeneric(ctx context.Context, tx pgx.Tx, state *OrderSta
 		}
 	}
 	if len(allowed) == 0 {
+		// A valid JSON object can still be an incomplete discovery response.
+		// Allow the next worker pass to fetch a usable view.
+		state.DiscoveryView = nil
 		return errors.New("generic discovery has no verified stakeholder identities")
 	}
 	var plan discoveryQuestionPlan

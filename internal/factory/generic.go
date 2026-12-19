@@ -102,6 +102,9 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if len(s.Models) == 0 {
 		return Product{}, errors.New("product builder needs a configured model")
 	}
+	if err := s.restoreVerifiedDiscovery(ctx, state); err != nil {
+		return Product{}, err
+	}
 	var view map[string]any
 	// Pin the order's first redacted view. Poll timestamps and progress may
 	// change on retry. Re-list services and hash all other evidence each time.
@@ -229,10 +232,24 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	var exam examination
 	source := key(string(mold))
 	if state.DraftSource != source {
+		state.Verified = nil
 		state.DraftSource = source
 		state.Draft = nil
 		state.BuildFeedback = ""
 		state.ExamFeedback = ""
+	}
+	if state.Verified == nil {
+		recovered, err := s.recoverRelease(ctx, state)
+		if err != nil {
+			return Product{}, err
+		}
+		state.Verified = recovered
+		if recovered != nil {
+			state.Attempts = 0
+		}
+	}
+	if state.Verified != nil {
+		return s.finishGenericRelease(ctx, tx, state, *state.Verified)
 	}
 	started := time.Now()
 	cached, err := get(ctx, tx, "examiner", key(state.Order.RunID, state.Order.ID), &exam)
@@ -282,7 +299,11 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	builderStarted := started
 	defer func() {
 		if buildErr != nil {
-			buildErr = errors.Join(buildErr, s.recordStage(ctx, tx, state, "build-and-gate", builder, builderStarted, builderUsage, "", "failed"))
+			stage := "build-and-gate"
+			if state.Verified != nil {
+				stage = "publication"
+			}
+			buildErr = errors.Join(buildErr, s.recordStage(ctx, tx, state, stage, builder, builderStarted, builderUsage, "", "failed"))
 		}
 	}()
 	request := builderPayload(mold, state.Draft, state.BuildFeedback)
@@ -344,18 +365,33 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if err != nil {
 		return Product{}, err
 	}
-	var repoURL string
-	if s.PublishProduct != nil {
-		repoURL, err = s.PublishProduct(ctx, s.ProductRoot, state.Order.RunID, state.Order.ProductID, commit)
-		if err != nil {
-			return Product{}, err
-		}
-	}
+
 	if err := s.stageRecord(ctx, tx, state, "build-and-gate", builder, started, builderUsage, strings.TrimSpace(commit)); err != nil {
 		return Product{}, err
 	}
-	result := Product{World: state.Order.World, RunID: state.Order.RunID, Version: version, PreviousVersion: previous.Version, Generation: previous.Generation + 1, Generated: &generatedProduct{Program: program, Schemas: schemas, Mold: mold, Commit: strings.TrimSpace(commit), RepoURL: repoURL, ProductID: state.Order.ProductID}}
-	if err := put(ctx, tx, "artifact", key(state.Order.RunID, state.Order.ProductID, version), result.Generated); err != nil {
+	result := Product{World: state.Order.World, RunID: state.Order.RunID, Version: version, PreviousVersion: previous.Version, Generation: previous.Generation + 1, Generated: &generatedProduct{Program: program, Schemas: schemas, Mold: mold, Commit: strings.TrimSpace(commit), ProductID: state.Order.ProductID}}
+	// The worker commits its order checkpoint even when publication fails.
+	// A verified candidate starts a separate bounded publication retry phase.
+	if err := s.checkpointRelease(ctx, state, result); err != nil {
+		return Product{}, err
+	}
+	state.Verified = &result
+	state.Attempts = 0
+	return s.finishGenericRelease(ctx, tx, state, result)
+}
+
+func (s *Server) finishGenericRelease(ctx context.Context, tx pgx.Tx, state *OrderState, result Product) (Product, error) {
+	if result.Generated == nil || result.RunID != state.Order.RunID || result.Generated.ProductID != state.Order.ProductID {
+		return Product{}, errors.New("verified release identity mismatch")
+	}
+	if s.PublishProduct != nil {
+		url, err := s.PublishProduct(ctx, s.ProductRoot, state.Order.RunID, state.Order.ProductID, result.Generated.Commit)
+		if err != nil {
+			return Product{}, err
+		}
+		result.Generated.RepoURL = url
+	}
+	if err := put(ctx, tx, "artifact", key(state.Order.RunID, state.Order.ProductID, result.Version), result.Generated); err != nil {
 		return Product{}, err
 	}
 	return result, nil
