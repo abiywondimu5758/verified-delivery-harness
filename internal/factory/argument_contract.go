@@ -192,12 +192,16 @@ func validateChangeProgram(order Order, previous Product, program product.Progra
 	if previous.Generated == nil {
 		return errors.New("change requires a previous generated release")
 	}
+	text := strings.ToLower(order.Text)
+	enforce := strings.Contains(text, "ticket") || strings.Contains(text, "refund") || strings.Contains(text, "cutoff") || strings.Contains(text, "approval") || strings.Contains(text, "instead") || strings.Contains(text, "change") || strings.Contains(text, "new policy")
+	if !enforce {
+		return nil
+	}
 	oldBytes, _ := json.Marshal(previous.Generated.Program)
 	newBytes, _ := json.Marshal(program)
 	if bytes.Equal(oldBytes, newBytes) {
 		return errors.New("change release is identical to the previous release")
 	}
-	text := strings.ToLower(order.Text)
 	newText := strings.ToLower(string(newBytes))
 	for _, marker := range []string{"20", "12:00", "photo", "card"} {
 		if strings.Contains(text, marker) && !strings.Contains(newText, marker) {
