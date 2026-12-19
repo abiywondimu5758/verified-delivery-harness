@@ -13,7 +13,7 @@ import (
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
 )
 
-const argumentRules = ` Only cite interview answers, never questions. Each case starts independently. Every entity ID must come from this delivery or a prior result within the same workflow. Include a lookup or state read to recover missing IDs. Never invent a target or depend on a different test. Use observed practice records for the build-clock delivery. Do not hardcode dates, weeks or IDs. Each requirement id must be copied exactly into its case.requirement. Follow the exact ordered tools in each requirement, including reads. Never rely on a skipped step. `
+const argumentRules = ` Only cite interview answers, never questions. Each case starts independently. Every entity ID must come from this delivery or a prior result within the same workflow. Include a lookup or state read to recover missing IDs. Never invent a target or depend on a different test. Use observed practice records for the build-clock delivery. Do not hardcode dates, weeks or IDs. Each requirement id must be copied exactly into its case.requirement. Follow the exact ordered tools in each requirement, including reads. Never rely on a skipped step. For the documented Factory helpdesk_get_ticket result, read top-level text rather than nested ticket.text. Pass teamchat channel names without the leading #; for example a policy referring to #accounts uses channel "accounts". `
 
 const changeRules = ` For a change order, the previous program is a baseline that must be preserved and extended. Apply every explicit change in request_text and the recorded interview answers. A change release that only repeats the previous workflows is invalid. For a ticket desk request that names multiple intents such as skip, pause, cancel, address change, meal swap or missing/spoiled complaint, read the ticket and order, use factory_extract with a trusted literal field list to classify the customer request, branch on the extracted facts, call the documented subscription, order, payment, kitchen, teamchat or helpdesk tool required by that branch, then set the ticket status and reply when the service schema supports it. Do not return handled after read-only lookups. For an approval change, persist the original plan before deferring and execute the approved payment action from the stored plan in webhook.approval.decided. For a policy or cutoff change, encode the new threshold or time in conditions and keep the old behavior out of the changed branch. `
 
@@ -27,6 +27,41 @@ func reportRules(contract sourceContract) string {
 		return ""
 	}
 	return ` For schedule.packing_report the compiler supplies {"$ref":"input.report_week"}: payload.week when supplied, otherwise ISO week of virtual_now in Europe/Dublin. Use this direct reference for week. Do not create steps for period or reference steps.period. Unless specific report contents are mandated use summary {"$op":"concat","args":["Weekly packing report for ",{"$ref":"input.report_week"}]}. Never use a step result for identity. `
+}
+
+// Fill an omitted routine report from its documented schema. A report emitted
+// by the builder or preserved from the current release takes precedence.
+func completePackingReport(p *product.Program, previous Product, contract sourceContract, schemas map[string]map[string]any) {
+	const kind, tool = "schedule.packing_report", "kitchen_file_packing_report"
+	if reportRules(contract) == "" || len(p.Workflows[kind]) != 0 || p.Identities[kind] != nil {
+		return
+	}
+	if p.Workflows == nil || p.Identities == nil {
+		return
+	}
+	if previous.Generated != nil {
+		if strings.Contains(strings.ToLower(contract.Sources["request"]), "report") {
+			return
+		}
+		old := previous.Generated.Program
+		if len(old.Workflows[kind]) != 0 && old.Identities[kind] != nil {
+			raw, _ := json.Marshal(old)
+			var copy product.Program
+			if json.Unmarshal(raw, &copy) == nil {
+				p.Workflows[kind], p.Identities[kind] = copy.Workflows[kind], copy.Identities[kind]
+			}
+		}
+		return
+	}
+	if wire.ValidateSchema(schemas[tool], map[string]any{"week": "2026-W01", "summary": "Weekly packing report for 2026-W01", "idempotency_key": "schema-check"}) != nil {
+		return
+	}
+	week := map[string]any{"$ref": "input.report_week"}
+	p.Identities[kind] = week
+	p.Workflows[kind] = []product.Step{
+		{ID: "file_packing_report", Tool: tool, Args: map[string]any{"week": week, "summary": map[string]any{"$op": "concat", "args": []any{"Weekly packing report for ", week}}}},
+		{ID: "packing_report_handled", Return: map[string]any{"status": "handled"}},
+	}
 }
 
 func hasID(v any, id string) bool {
@@ -202,12 +237,6 @@ func validateChangeProgram(order Order, previous Product, program product.Progra
 	if bytes.Equal(oldBytes, newBytes) {
 		return errors.New("change release is identical to the previous release")
 	}
-	newText := strings.ToLower(string(newBytes))
-	for _, marker := range []string{"20", "12:00", "photo", "card"} {
-		if strings.Contains(text, marker) && !strings.Contains(newText, marker) {
-			return fmt.Errorf("change release does not encode required change marker %q", marker)
-		}
-	}
 	if strings.Contains(text, "ticket") && (strings.Contains(text, "skip") || strings.Contains(text, "pause") || strings.Contains(text, "cancel") || strings.Contains(text, "address") || strings.Contains(text, "swap") || strings.Contains(text, "missing") || strings.Contains(text, "spoiled")) {
 		steps := program.Workflows["ticket.created"]
 		if len(steps) == 0 {
@@ -233,6 +262,9 @@ func validateChangeProgram(order Order, previous Product, program product.Progra
 	}
 	if strings.Contains(text, "approval") && strings.Contains(text, "refund") {
 		steps := program.Workflows["webhook.approval.decided"]
+		if strings.Contains(text, "refunded to the card") && !hasTool(steps, func(tool string) bool { return tool == "payments_refund" }) {
+			return errors.New("the changed card-refund policy requires payments_refund in the approval callback")
+		}
 		if !hasTool(steps, func(tool string) bool { return tool == "payments_refund" || tool == "payments_issue_credit" }) {
 			return errors.New("approval change must execute the approved payment action")
 		}

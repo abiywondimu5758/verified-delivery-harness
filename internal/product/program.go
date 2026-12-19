@@ -11,9 +11,11 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode"
 )
 
 type Program struct {
@@ -417,6 +419,35 @@ func eval(v any, env map[string]any, depth int) (any, error) {
 func operation(op string, a []any) (any, error) {
 	if len(a) == 1 {
 		switch op {
+		case "cutoff_week_minute":
+			value, ok := a[0].(string)
+			if !ok {
+				return nil, errors.New("cutoff_week_minute requires a weekday and local time")
+			}
+			day, clock, ok := strings.Cut(value, " ")
+			weekday := -1
+			for i, name := range []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"} {
+				if day == name {
+					weekday = i
+					break
+				}
+			}
+			when, err := time.Parse("15:04", clock)
+			if !ok || weekday < 0 || err != nil || when.Format("15:04") != clock {
+				return nil, errors.New("invalid cutoff weekday or time")
+			}
+			return float64(weekday*1440 + when.Hour()*60 + when.Minute()), nil
+		case "decimal_cents":
+			value, ok := a[0].(string)
+			if !ok || !decimalPrice.MatchString(value) {
+				return nil, errors.New("decimal_cents requires a nonnegative decimal price with two fractional digits")
+			}
+			whole, fraction, _ := strings.Cut(value, ".")
+			cents, err := strconv.ParseUint(whole+fraction, 10, 53)
+			if err != nil {
+				return nil, errors.New("decimal price exceeds exact integer range")
+			}
+			return float64(cents), nil
 		case "len":
 			switch v := a[0].(type) {
 			case []any:
@@ -457,14 +488,33 @@ func operation(op string, a []any) (any, error) {
 	if op == "eq" {
 		return reflect.DeepEqual(a[0], a[1]), nil
 	}
-	if op == "concat" || op == "contains" || op == "date_days" || op == "date_in_zone" || op == "iso_week" {
+	if op == "plan_meal_adjustment" {
+		facts, ok := a[0].(map[string]any)
+		policy, valid := a[1].(map[string]any)
+		if !ok || !valid {
+			return nil, errors.New("plan_meal_adjustment requires facts and policy objects")
+		}
+		return planMealAdjustment(facts, policy)
+	}
+	if op == "find_meal_line" {
+		lines, ok := a[0].([]any)
+		item, named := a[1].(string)
+		if !ok || !named {
+			return nil, errors.New("find_meal_line requires order lines and an item name")
+		}
+		if line := findMealLine(lines, item); line != nil {
+			return line, nil
+		}
+		return nil, nil
+	}
+	if op == "concat" || op == "contains" || op == "date_days" || op == "date_in_zone" || op == "iso_week" || op == "local_week_minute" || op == "next_iso_week" {
 		l, ok := a[0].(string)
 		r, ok2 := a[1].(string)
 		if !ok || !ok2 {
 			return nil, errors.New("string operands required")
 		}
 		switch op {
-		case "date_in_zone", "iso_week":
+		case "date_in_zone", "iso_week", "local_week_minute", "next_iso_week":
 			v, err := time.Parse(time.RFC3339, l)
 			if err != nil {
 				return nil, errors.New("invalid timestamp")
@@ -473,22 +523,34 @@ func operation(op string, a []any) (any, error) {
 			if err != nil {
 				return nil, errors.New("invalid timezone")
 			}
-			if op == "iso_week" {
-				year, week := v.In(zone).ISOWeek()
+			local := v.In(zone)
+			if op == "local_week_minute" {
+				days := (int(local.Weekday()) + 6) % 7
+				return float64(days*1440+local.Hour()*60+local.Minute()) +
+					(float64(local.Second())+float64(local.Nanosecond())/1e9)/60, nil
+			}
+			if op == "next_iso_week" {
+				local = local.AddDate(0, 0, 7)
+			}
+			if op == "iso_week" || op == "next_iso_week" {
+				year, week := local.ISOWeek()
 				return fmt.Sprintf("%04d-W%02d", year, week), nil
 			}
-			return v.In(zone).Format("2006-01-02"), nil
+			return local.Format("2006-01-02"), nil
 		case "concat":
 			return l + r, nil
 		case "contains":
 			return strings.Contains(l, r), nil
 		case "date_days":
 			parse := func(s string) (time.Time, error) {
-				v, err := time.Parse(time.RFC3339, s)
-				if err != nil {
-					v, err = time.Parse("2006-01-02", s)
+				// This operator compares stated calendar dates without assigning
+				// a timezone to an offset-free delivery timestamp.
+				for _, layout := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02"} {
+					if v, err := time.Parse(layout, s); err == nil {
+						return time.Date(v.Year(), v.Month(), v.Day(), 0, 0, 0, 0, time.UTC), nil
+					}
 				}
-				return time.Date(v.Year(), v.Month(), v.Day(), 0, 0, 0, 0, time.UTC), err
+				return time.Time{}, errors.New("invalid civil date or timestamp")
 			}
 			start, err := parse(l)
 			if err != nil {
@@ -548,6 +610,42 @@ func operation(op string, a []any) (any, error) {
 		return nil, errors.New("nonfinite arithmetic")
 	}
 	return n, nil
+}
+
+var decimalPrice = regexp.MustCompile(`^[0-9]{1,14}\.[0-9]{2}$`)
+
+func findMealLine(lines []any, item string) map[string]any {
+	normalize := func(s string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+		}), " ")
+	}
+	query := normalize(item)
+	if query == "" || query == "meal" || query == "item" || len(lines) > 100 {
+		return nil
+	}
+	var exact, partial map[string]any
+	exactCount, partialCount := 0, 0
+	for _, entry := range lines {
+		line, _ := entry.(map[string]any)
+		name, _ := line["item"].(string)
+		if line["kind"] != "meal" {
+			continue
+		}
+		name = normalize(name)
+		if name == query {
+			exact, exactCount = line, exactCount+1
+		} else if strings.Contains(" "+name+" ", " "+query+" ") {
+			partial, partialCount = line, partialCount+1
+		}
+	}
+	if exactCount == 1 {
+		return exact
+	}
+	if exactCount == 0 && partialCount == 1 {
+		return partial
+	}
+	return nil
 }
 
 // Normalize converts persisted/program input to uniform JSON number types.

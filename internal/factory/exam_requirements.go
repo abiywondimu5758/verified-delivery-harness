@@ -1,5 +1,7 @@
 package factory
 
+const boxDeskPaymentRules = ` For a named missing or spoiled meal, calculate the amount using plan_meal_adjustment from the unique priced order line and quantity. Carry that exact amount into a refund, credit, or approval request. A payments_get balance can restrict the action only when its actual response fields establish the balance; never use it as the meal price and never fabricate its response. A spoiled complaint explicitly lacking a photo needs a photo reply before order or payment reads. After an approval is requested, persist the plan under the returned approval ID before returning deferred. Include the exact computed amount, original order and ticket IDs, and allowed callback tools. An approval callback fixture must use payload.approval_id, payload.decision and payload.amount in integer cents. Do not require a literal reply for address or approval unless source evidence specifies the text; check its intended recipient and outcome. A refund settlement reply, when the original ticket is known, uses the shared settlement message. `
+
 // A requirement is public to the builder. The case inputs and expected tool
 // arguments remain private to the examiner. Both must agree on the public
 // behavior before the builder consumes a model call.

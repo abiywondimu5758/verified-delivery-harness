@@ -62,6 +62,11 @@ func (s services) args(name string, candidates arguments) (arguments, error) {
 			args[key] = value
 		}
 	}
+	if name == "teamchat_request_approval" || name == "teamchat_post" {
+		if channel, ok := args["channel"].(string); ok {
+			args["channel"] = strings.TrimPrefix(channel, "#")
+		}
+	}
 	if raw, ok := schema["required"].([]any); ok {
 		for _, key := range raw {
 			field, ok := key.(string)

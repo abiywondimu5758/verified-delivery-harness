@@ -151,8 +151,8 @@ func validateExam(cases []product.Case, schemas map[string]map[string]any, pract
 	if practice && practiceCase(now, cases) == nil {
 		return errors.New("include an evidenced non-webhook practice case at the exact virtual_now")
 	}
-	for _, c := range cases {
-		for _, call := range c.Calls {
+	for caseIndex, c := range cases {
+		for callIndex, call := range c.Calls {
 			def, ok := schemas[call.Tool]
 			if !ok {
 				return errors.New("use only supplied tool names")
@@ -163,7 +163,7 @@ func validateExam(cases []product.Case, schemas map[string]map[string]any, pract
 			}
 			for k := range call.Args {
 				if _, ok := props[k]; !ok {
-					return errors.New("use only declared tool arguments")
+					return fmt.Errorf("examiner case %d call %d (%s) has an undeclared argument", caseIndex+1, callIndex+1, call.Tool)
 				}
 			}
 			required := []string{}
@@ -190,13 +190,13 @@ func validateExam(cases []product.Case, schemas map[string]map[string]any, pract
 				}
 			}
 			examSchema["required"] = examRequired
-			if err := wire.ValidateSchema(examSchema, call.Args); err != nil {
-				return errors.New("examiner arguments violate advertised schema")
-			}
 			for _, k := range required {
 				if _, ok := call.Args[k]; !ok && k != "idempotency_key" {
-					return errors.New("supply all required arguments except idempotency_key")
+					return fmt.Errorf("examiner case %d call %d (%s) needs required argument %s", caseIndex+1, callIndex+1, call.Tool, k)
 				}
+			}
+			if err := wire.ValidateSchema(examSchema, call.Args); err != nil {
+				return fmt.Errorf("examiner case %d call %d (%s) has arguments that violate the advertised schema", caseIndex+1, callIndex+1, call.Tool)
 			}
 		}
 	}
@@ -214,8 +214,24 @@ func decodeProgram(raw json.RawMessage) (product.Program, error) {
 		return product.Program{}, errors.New("expected program object")
 	}
 	if inner, ok := fields["program"]; ok {
-		if len(fields) != 1 {
-			return product.Program{}, errors.New("unexpected builder envelope fields")
+		// Discard echoed request fields. Only the server-supplied originals
+		// are authoritative. Never merge a second program or workflow map.
+		var unexpected []string
+		for name := range fields {
+			switch name {
+			case "program", "source_mold", "requirements", "previous_draft", "build_feedback":
+				continue
+			}
+			if len(name) > 48 || strings.IndexFunc(name, func(r rune) bool {
+				return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r >= '0' && r <= '9')
+			}) >= 0 {
+				name = "<redacted>"
+			}
+			unexpected = append(unexpected, name)
+		}
+		if len(unexpected) > 0 {
+			slices.Sort(unexpected)
+			return product.Program{}, fmt.Errorf("unexpected builder envelope fields %q", unexpected[:min(4, len(unexpected))])
 		}
 		raw = inner
 	}

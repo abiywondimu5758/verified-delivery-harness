@@ -17,6 +17,16 @@ func TestPackingReportRegression(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"kitchen_file_packing_report":{"properties":{"week":{"type":"string","minLength":1,"maxLength":200},"summary":{"type":"string","minLength":1,"maxLength":2000},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["idempotency_key","summary","week"],"type":"object","additionalProperties":false}}`), &schemas); err != nil {
 		t.Fatal(err)
 	}
+	completed := product.Program{Workflows: map[string][]product.Step{}, Identities: map[string]any{}}
+	completePackingReport(&completed, Product{}, contract, schemas)
+	bindScheduledPeriod(completed, contract)
+	if err := completed.Validate(schemas); err != nil {
+		t.Fatal("omitted report was not restored:", err)
+	}
+	in := map[string]any{"virtual_now": "2026-03-09T09:00:00Z", "payload": map[string]any{}}
+	if id, err := completed.Identity(kind, in); err != nil || id != "2026-W11" {
+		t.Fatalf("restored report identity: %q, %v", id, err)
+	}
 	args := map[string]any{"week": "2026-W11", "summary": "Monday packing report filed on schedule."}
 	p := product.Program{Workflows: map[string][]product.Step{kind: {{ID: "file_report", Tool: tool, Args: args}, {ID: "finish_report", Return: map[string]any{"status": "handled"}}}}}
 	var cases []product.Case
@@ -111,6 +121,28 @@ func TestIndependentTargetEvidence(t *testing.T) {
 	}
 }
 
+func TestFactoryTeamchatChannelUsesNativeName(t *testing.T) {
+	channelSchema := map[string]any{"type": "string", "minLength": 1}
+	tools := map[string]map[string]any{}
+	for _, name := range []string{"teamchat_request_approval", "teamchat_post", "other"} {
+		tools[name] = schema(map[string]any{"channel": channelSchema}, "channel")
+	}
+	svc := services{schemas: tools}
+	for _, c := range []struct{ tool, input, want string }{
+		{"teamchat_request_approval", "#accounts", "accounts"},
+		{"teamchat_post", "office-orders", "office-orders"},
+		{"other", "#accounts", "#accounts"},
+	} {
+		got, err := svc.args(c.tool, arguments{"channel": c.input})
+		if err != nil || got["channel"] != c.want {
+			t.Fatalf("%s: got %v, %v", c.tool, got, err)
+		}
+	}
+	if _, err := svc.args("teamchat_post", arguments{"channel": "#"}); err == nil {
+		t.Fatal("accepted an empty native channel")
+	}
+}
+
 func TestChangeProgramRejectsNoOpAndReadOnlyTicketDesk(t *testing.T) {
 	order := Order{Kind: "change", Text: "Ticket desk handles skip, pause, cancel, address change, meal swap, missing and spoiled items."}
 	previousProgram := product.Program{Workflows: map[string][]product.Step{
@@ -131,16 +163,20 @@ func TestChangeProgramRejectsNoOpAndReadOnlyTicketDesk(t *testing.T) {
 }
 
 func TestChangeProgramRequiresBusinessActionAndApprovedPayment(t *testing.T) {
-	order := Order{Kind: "change", Text: "Ticket desk handles missing and spoiled items; refunds over €20 need approval."}
+	order := Order{Kind: "change", Text: "Ticket desk handles missing and spoiled items; refunds over €20 need approval. Spoiled items with a photo are refunded to the card instead of credited."}
 	previous := Product{Generated: &generatedProduct{Program: product.Program{Workflows: map[string][]product.Step{
 		"ticket.created": {{ID: "lookup", Tool: "helpdesk_get_ticket"}},
 	}}}}
 	schemas := map[string]map[string]any{"factory_extract": {"type": "object"}}
 	program := product.Program{Workflows: map[string][]product.Step{
-		"ticket.created":           {{ID: "lookup", Tool: "helpdesk_get_ticket"}, {ID: "classify", Tool: "factory_extract", Args: map[string]any{"fields": "refund_threshold_20"}}, {ID: "approval", Tool: "teamchat_request_approval"}, {ID: "status", Tool: "helpdesk_set_status"}, {ID: "reply", Tool: "helpdesk_reply"}},
+		"ticket.created":           {{ID: "lookup", Tool: "helpdesk_get_ticket"}, {ID: "classify", Tool: "factory_extract"}, {ID: "approval", Tool: "teamchat_request_approval"}, {ID: "status", Tool: "helpdesk_set_status"}, {ID: "reply", Tool: "helpdesk_reply"}},
 		"webhook.approval.decided": {{ID: "read", Tool: "factory_state_get"}, {ID: "refund", Tool: "payments_refund"}},
 	}}
 	if err := validateChangeProgram(order, previous, program, schemas); err != nil {
 		t.Fatalf("accepted complete change program: %v", err)
+	}
+	program.Workflows["webhook.approval.decided"][1].Tool = "payments_issue_credit"
+	if err := validateChangeProgram(order, previous, program, schemas); err == nil || !strings.Contains(err.Error(), "requires payments_refund") {
+		t.Fatalf("expected card-refund regression to reject a credit-only callback, got %v", err)
 	}
 }
