@@ -110,3 +110,37 @@ func TestIndependentTargetEvidence(t *testing.T) {
 		t.Fatal("wrong interview authority")
 	}
 }
+
+func TestChangeProgramRejectsNoOpAndReadOnlyTicketDesk(t *testing.T) {
+	order := Order{Kind: "change", Text: "Ticket desk handles skip, pause, cancel, address change, meal swap, missing and spoiled items."}
+	previousProgram := product.Program{Workflows: map[string][]product.Step{
+		"ticket.created": {{ID: "lookup", Tool: "helpdesk_get_ticket"}, {ID: "done", Return: map[string]any{"status": "handled"}}},
+	}}
+	previous := Product{Generated: &generatedProduct{Program: previousProgram}}
+	schemas := map[string]map[string]any{"factory_extract": {"type": "object"}}
+	if err := validateChangeProgram(order, previous, previousProgram, schemas); err == nil || !strings.Contains(err.Error(), "identical") {
+		t.Fatalf("expected no-op rejection, got %v", err)
+	}
+	readOnly := product.Program{Workflows: map[string][]product.Step{
+		"ticket.created":           {{ID: "lookup", Tool: "helpdesk_get_ticket"}, {ID: "done", Return: map[string]any{"status": "handled"}}},
+		"webhook.approval.decided": {{ID: "read", Tool: "factory_state_get"}, {ID: "done", Return: map[string]any{"status": "handled"}}},
+	}}
+	if err := validateChangeProgram(order, previous, readOnly, schemas); err == nil || !strings.Contains(err.Error(), "factory_extract") {
+		t.Fatalf("expected classification rejection, got %v", err)
+	}
+}
+
+func TestChangeProgramRequiresBusinessActionAndApprovedPayment(t *testing.T) {
+	order := Order{Kind: "change", Text: "Ticket desk handles missing and spoiled items; refunds over €20 need approval."}
+	previous := Product{Generated: &generatedProduct{Program: product.Program{Workflows: map[string][]product.Step{
+		"ticket.created": {{ID: "lookup", Tool: "helpdesk_get_ticket"}},
+	}}}}
+	schemas := map[string]map[string]any{"factory_extract": {"type": "object"}}
+	program := product.Program{Workflows: map[string][]product.Step{
+		"ticket.created":           {{ID: "lookup", Tool: "helpdesk_get_ticket"}, {ID: "classify", Tool: "factory_extract", Args: map[string]any{"fields": "refund_threshold_20"}}, {ID: "approval", Tool: "teamchat_request_approval"}, {ID: "status", Tool: "helpdesk_set_status"}, {ID: "reply", Tool: "helpdesk_reply"}},
+		"webhook.approval.decided": {{ID: "read", Tool: "factory_state_get"}, {ID: "refund", Tool: "payments_refund"}},
+	}}
+	if err := validateChangeProgram(order, previous, program, schemas); err != nil {
+		t.Fatalf("accepted complete change program: %v", err)
+	}
+}

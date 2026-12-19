@@ -323,7 +323,7 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 		}
 	}()
 	request := builderPayloadWithRequirements(generationMold(mold, nil), state.Draft, state.BuildFeedback, exam.Requirements)
-	if err := builder.GenerateJSON(ctx, builderInstruction+argumentRules+approvalArguments+reportRules(contract)+argumentHints(exam.Cases), request, 12000, &raw); err != nil {
+	if err := builder.GenerateJSON(ctx, builderInstruction+argumentRules+changeRules+approvalArguments+reportRules(contract)+argumentHints(exam.Cases), request, 12000, &raw); err != nil {
 		state.BuildFeedback = "Previous generation failed. Emit only the exact documented program and step keys, with valid JSON types."
 		return Product{}, err
 	}
@@ -334,6 +334,10 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	}
 	if err := validateProgramKinds(program, kinds); err != nil {
 		state.BuildFeedback = err.Error()
+		return Product{}, err
+	}
+	if err := validateChangeProgram(state.Order, previous, program, schemas); err != nil {
+		state.BuildFeedback = "Change-specific validation failed: " + err.Error() + ". Preserve the baseline and implement the requested change with the documented tools."
 		return Product{}, err
 	}
 	bindScheduledPeriod(program, contract)

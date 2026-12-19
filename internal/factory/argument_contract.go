@@ -1,6 +1,9 @@
 package factory
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -11,6 +14,8 @@ import (
 )
 
 const argumentRules = ` Only cite interview answers, never questions. Each case starts independently. Every entity ID must come from this delivery or a prior result within the same workflow. Include a lookup or state read to recover missing IDs. Never invent a target or depend on a different test. Use observed practice records for the build-clock delivery. Do not hardcode dates, weeks or IDs. Each requirement id must be copied exactly into its case.requirement. Follow the exact ordered tools in each requirement, including reads. Never rely on a skipped step. `
+
+const changeRules = ` For a change order, the previous program is a baseline that must be preserved and extended. Apply every explicit change in request_text and the recorded interview answers. A change release that only repeats the previous workflows is invalid. For a ticket desk request that names multiple intents such as skip, pause, cancel, address change, meal swap or missing/spoiled complaint, read the ticket and order, use factory_extract with a trusted literal field list to classify the customer request, branch on the extracted facts, call the documented subscription, order, payment, kitchen, teamchat or helpdesk tool required by that branch, then set the ticket status and reply when the service schema supports it. Do not return handled after read-only lookups. For an approval change, persist the original plan before deferring and execute the approved payment action from the stored plan in webhook.approval.decided. For a policy or cutoff change, encode the new threshold or time in conditions and keep the old behavior out of the changed branch. `
 
 // These are public conventions for otherwise unconstrained text. They do
 // not grant permission to act or change the exact payment assertions.
@@ -166,6 +171,69 @@ func argumentHints(cases []product.Case) string {
 	}
 	sort.Strings(lines)
 	return strings.Join(lines, " ")
+}
+
+func hasTool(steps []product.Step, wanted func(string) bool) bool {
+	for _, step := range steps {
+		if step.Tool != "" && wanted(step.Tool) {
+			return true
+		}
+		if hasTool(step.Body, wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateChangeProgram(order Order, previous Product, program product.Program, schemas map[string]map[string]any) error {
+	if order.Kind != "change" {
+		return nil
+	}
+	if previous.Generated == nil {
+		return errors.New("change requires a previous generated release")
+	}
+	oldBytes, _ := json.Marshal(previous.Generated.Program)
+	newBytes, _ := json.Marshal(program)
+	if bytes.Equal(oldBytes, newBytes) {
+		return errors.New("change release is identical to the previous release")
+	}
+	text := strings.ToLower(order.Text)
+	newText := strings.ToLower(string(newBytes))
+	for _, marker := range []string{"20", "12:00", "photo", "card"} {
+		if strings.Contains(text, marker) && !strings.Contains(newText, marker) {
+			return fmt.Errorf("change release does not encode required change marker %q", marker)
+		}
+	}
+	if strings.Contains(text, "ticket") && (strings.Contains(text, "skip") || strings.Contains(text, "pause") || strings.Contains(text, "cancel") || strings.Contains(text, "address") || strings.Contains(text, "swap") || strings.Contains(text, "missing") || strings.Contains(text, "spoiled")) {
+		steps := program.Workflows["ticket.created"]
+		if len(steps) == 0 {
+			return errors.New("change ticket desk is missing ticket.created")
+		}
+		if _, ok := schemas["factory_extract"]; ok && !hasTool(steps, func(tool string) bool { return tool == "factory_extract" }) {
+			return errors.New("ticket.created must classify customer text with factory_extract")
+		}
+		required := map[string]string{"skip": "subscription_skip", "pause": "subscription_pause", "cancel": "subscription_cancel", "address": "orders_update_address", "swap": "subscription_swap"}
+		for phrase, tool := range required {
+			if strings.Contains(text, phrase) && !hasTool(steps, func(candidate string) bool { return candidate == tool }) {
+				return fmt.Errorf("ticket.created is missing the %s action (%s)", phrase, tool)
+			}
+		}
+		if (strings.Contains(text, "missing") || strings.Contains(text, "spoiled")) && !hasTool(steps, func(tool string) bool {
+			return tool == "payments_refund" || tool == "payments_issue_credit" || tool == "teamchat_request_approval"
+		}) {
+			return errors.New("ticket.created must route missing or spoiled refunds through a documented payment or approval action")
+		}
+		if !hasTool(steps, func(tool string) bool { return tool == "helpdesk_set_status" }) || !hasTool(steps, func(tool string) bool { return tool == "helpdesk_reply" }) {
+			return errors.New("ticket.created must close the ticket and send a customer reply")
+		}
+	}
+	if strings.Contains(text, "approval") && strings.Contains(text, "refund") {
+		steps := program.Workflows["webhook.approval.decided"]
+		if !hasTool(steps, func(tool string) bool { return tool == "payments_refund" || tool == "payments_issue_credit" }) {
+			return errors.New("approval change must execute the approved payment action")
+		}
+	}
+	return nil
 }
 
 // Only allow alternative prose for this verified report schema. Keep exact
