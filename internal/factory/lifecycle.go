@@ -157,7 +157,7 @@ func (s *Server) nextOrder(parent context.Context) error {
 		defer cancel()
 		if err := s.advance(step, tx, &state); err != nil {
 			state.Note = err.Error()
-			if state.Attempts >= 5 {
+			if state.Attempts >= 5 || errors.Is(err, errModelCapacity) {
 				state.State = "failed"
 			}
 			s.Log.Warn("order step failed", "order", id, "reason", state.Note, "attempt", state.Attempts)

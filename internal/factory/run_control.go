@@ -29,6 +29,20 @@ func runControl(ctx context.Context, tx pgx.Tx, run string) (RunControl, error) 
 	return c, nil
 }
 func (s Store) consumeRunBudget(ctx context.Context, run string, model bool) error {
+	return s.reserve(ctx, run, model, 0)
+}
+
+// Keep enough logical calls for the remaining stages and one first change.
+// The allocation check and the debit share the same run lock.
+var errModelCapacity = errors.New("insufficient model budget for remaining stages")
+
+func (s Store) reserveGeneration(ctx context.Context, order Order, remaining int) error {
+	if order.Kind == "new_product" {
+		remaining += 3
+	}
+	return s.reserve(ctx, order.RunID, true, remaining)
+}
+func (s Store) reserve(ctx context.Context, run string, model bool, remaining int) error {
 	// Reserve before provider/effect I/O in a short independent transaction.
 	// Reservations survive caller rollback and do not serialize live traffic
 	// behind a long build or a slow service response.
@@ -41,8 +55,8 @@ func (s Store) consumeRunBudget(ctx context.Context, run string, model bool) err
 			return err
 		}
 		if model {
-			if c.ModelCalls >= c.MaxModelCalls {
-				return errors.New("run model-call budget exhausted")
+			if c.ModelCalls+remaining >= c.MaxModelCalls {
+				return errModelCapacity
 			}
 			c.ModelCalls++
 		} else {

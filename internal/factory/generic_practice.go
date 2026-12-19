@@ -68,19 +68,24 @@ func supportsEmptyPracticeArgs(schema map[string]any) bool {
 	}
 }
 
-// Smoke at the actual frozen build clock against the factory-token practice
-// copy, with separate keys and ephemeral app state. Never touch the live copy.
-func (s *Server) practiceSmoke(ctx context.Context, client *wire.Client, state *OrderState, program product.Program, schemas map[string]map[string]any, cases []product.Case) error {
+func practiceCase(now time.Time, cases []product.Case) *product.Case {
 	var selected *product.Case
 	for i := range cases {
 		c := &cases[i]
 		clock, _ := c.Input["virtual_now"].(string)
 		at, err := time.Parse(time.RFC3339Nano, clock)
-		if err == nil && at.Equal(state.Order.Now) && !strings.HasPrefix(c.Kind, "webhook.") {
+		if err == nil && at.Equal(now) && !strings.HasPrefix(c.Kind, "webhook.") {
 			selected = c
 			break
 		}
 	}
+	return selected
+}
+
+// Smoke at the actual frozen build clock against the factory-token practice
+// copy, with separate keys and ephemeral app state. Never touch the live copy.
+func (s *Server) practiceSmoke(ctx context.Context, client *wire.Client, state *OrderState, program product.Program, schemas map[string]map[string]any, cases []product.Case) error {
+	selected := practiceCase(state.Order.Now, cases)
 	if selected == nil {
 		return errors.New("examiner provided no practice case at the actual build clock")
 	}

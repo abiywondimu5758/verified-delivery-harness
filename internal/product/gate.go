@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 )
 
 // Cases are produced from the mold before builder invocation. Builder inputs
@@ -22,22 +23,44 @@ type ExpectedCall struct {
 	Result any            `json:"result"`
 }
 
-func Check(ctx context.Context, p Program, cases []Case) error {
+func ValidateCases(cases []Case) error {
 	if len(cases) < 3 || len(cases) > 40 {
 		return errors.New("examiner must supply 3 to 40 cases")
 	}
 	names := map[string]bool{}
-	covered := map[string]bool{}
+
 	for _, c := range cases {
-		if c.Name == "" || names[c.Name] {
+		name := strings.TrimSpace(c.Name)
+		if name == "" || names[name] {
 			return errors.New("examiner cases need unique names")
 		}
-		names[c.Name] = true
-		covered[c.Kind] = true
+		names[name] = true
+		if strings.TrimSpace(c.Kind) == "" || c.Input == nil {
+			return errors.New("examiner needs a delivery kind and input object")
+		}
+		for _, call := range c.Calls {
+			if call.Tool == "" || call.Args == nil {
+				return errors.New("examiner needs a tool and args object for each call")
+			}
+			if _, ok := call.Args["idempotency_key"]; ok {
+				return errors.New("omit runtime idempotency keys")
+			}
+		}
 		status, _ := c.Output["status"].(string)
 		if status != "handled" && status != "deferred" && status != "rejected" {
 			return errors.New("examiner output needs a valid status")
 		}
+	}
+	return nil
+}
+
+func Check(ctx context.Context, p Program, cases []Case) error {
+	if err := ValidateCases(cases); err != nil {
+		return err
+	}
+	covered := map[string]bool{}
+	for _, c := range cases {
+		covered[c.Kind] = true
 		n := 0
 		got, err := p.Run(ctx, c.Kind, c.Input, func(_ context.Context, tool string, args map[string]any) (any, error) {
 			if n >= len(c.Calls) {

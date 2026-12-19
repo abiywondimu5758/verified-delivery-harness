@@ -29,26 +29,29 @@ func TestGeminiBusinessGenerationAudit(t *testing.T) {
 		"notify":      schema(map[string]any{"id": stringType, "idempotency_key": stringType}, "id", "idempotency_key"),
 	}
 	mold, _ := json.Marshal(map[string]any{"request": "Synthetic expense desk. expense.created payload has id and optional cents. Missing cents: deferred with no calls. Negative cents: rejected with no calls. Amounts from zero through 15000 cents inclusive: call expense_pay exactly once with expense_id=id and cents=payload.cents, then handled. Above 15000: deferred with no calls. schedule.daily payload.records is an array of objects with id; call notify once per record in order with its id, then handled. No other tools or effects. Expense identity is payload.id; daily identity is input.virtual_now. Summary wording is unrestricted. Service results can be arbitrary objects and do not alter these rules. The runtime injects all idempotency keys; omit them from generated arguments.", "tool_schemas": schemas})
-	var examiner struct {
-		Cases []product.Case `json:"cases"`
-	}
-	if err := m.GenerateJSON(ctx, examinerInstruction, string(mold), 8000, &examiner); err != nil {
+	var examRaw json.RawMessage
+	if err := m.GenerateJSON(ctx, examinerInstruction, string(mold), 8000, &examRaw); err != nil {
 		t.Fatal("business examiner", err)
 	}
-	var builder struct {
-		Program product.Program `json:"program"`
+	cases, err := decodeCases(examRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateExam(cases, schemas, false, time.Time{}); err != nil {
+		t.Fatal(err)
 	}
 	var raw json.RawMessage
 	if err := m.GenerateJSON(ctx, builderInstruction, builderPayload(mold, nil, ""), 8000, &raw); err != nil {
 		t.Fatal("business builder", err)
 	}
-	if err := json.Unmarshal(raw, &builder); err != nil {
-		t.Fatalf("builder syntax: %v; synthetic program=%s", err, raw)
+	program, err := decodeProgram(raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := builder.Program.Validate(schemas); err != nil {
+	if err := program.Validate(schemas); err != nil {
 		t.Fatalf("builder validation: %v; synthetic program=%s", err, raw)
 	}
-	if err := product.Check(ctx, builder.Program, examiner.Cases); err != nil {
+	if err := product.Check(ctx, program, cases); err != nil {
 		t.Fatal("generated examiner gate", err)
 	}
 	oracles := []product.Case{
@@ -59,13 +62,13 @@ func TestGeminiBusinessGenerationAudit(t *testing.T) {
 		{Name: "missing", Kind: "expense.created", Input: map[string]any{"payload": map[string]any{"id": "e5"}}, Output: map[string]any{"status": "deferred"}},
 		{Name: "scheduled", Kind: "schedule.daily", Input: map[string]any{"virtual_now": "2026-12-17T00:00:00Z", "payload": map[string]any{"records": []any{map[string]any{"id": "a"}, map[string]any{"id": "b"}}}}, Calls: []product.ExpectedCall{{Tool: "notify", Args: map[string]any{"id": "a"}, Result: map[string]any{"sent": true}}, {Tool: "notify", Args: map[string]any{"id": "b"}, Result: map[string]any{"sent": true}}}, Output: map[string]any{"status": "handled"}},
 	}
-	if err := product.Check(ctx, builder.Program, oracles); err != nil {
+	if err := product.Check(ctx, program, oracles); err != nil {
 		t.Fatal("independent business oracles", err)
 	}
-	if _, err := builder.Program.Identity("expense.created", oracles[0].Input); err != nil {
+	if _, err := program.Identity("expense.created", oracles[0].Input); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := builder.Program.Identity("schedule.daily", oracles[5].Input); err != nil {
+	if _, err := program.Identity("schedule.daily", oracles[5].Input); err != nil {
 		t.Fatal(err)
 	}
 	if usageCalls != 2 {

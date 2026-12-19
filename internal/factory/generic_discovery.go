@@ -58,7 +58,7 @@ func (s *Server) discoverGeneric(ctx context.Context, tx pgx.Tx, state *OrderSta
 			return err
 		}
 	} else {
-		if err := s.Store.consumeRunBudget(ctx, state.Order.RunID, true); err != nil {
+		if err := s.Store.reserveGeneration(ctx, state.Order, 2); err != nil {
 			return err
 		}
 		var prior struct {

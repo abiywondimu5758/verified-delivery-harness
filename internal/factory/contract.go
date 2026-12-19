@@ -42,6 +42,9 @@ type Receipt struct {
 }
 
 type OrderState struct {
+	DiscoveryView json.RawMessage            `json:"discovery_view,omitempty"`
+	ExamFeedback  string                     `json:"exam_feedback,omitempty"`
+	DraftSource   string                     `json:"draft_source,omitempty"`
 	Order         Order                      `json:"order"`
 	State         string                     `json:"state"`
 	Release       string                     `json:"release,omitempty"`
