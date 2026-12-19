@@ -11,12 +11,13 @@ import (
 // Cases are produced from the mold before builder invocation. Builder inputs
 // never include them. The examiner receives no model/world credentials.
 type Case struct {
-	Name     string         `json:"name"`
-	Kind     string         `json:"kind"`
-	Input    map[string]any `json:"input"`
-	Calls    []ExpectedCall `json:"calls"`
-	Output   map[string]any `json:"output"`
-	Evidence []string       `json:"evidence,omitempty"`
+	Name        string         `json:"name"`
+	Requirement string         `json:"requirement,omitempty"`
+	Kind        string         `json:"kind"`
+	Input       map[string]any `json:"input"`
+	Calls       []ExpectedCall `json:"calls"`
+	Output      map[string]any `json:"output"`
+	Evidence    []string       `json:"evidence,omitempty"`
 }
 type ExpectedCall struct {
 	Tool   string         `json:"tool"`

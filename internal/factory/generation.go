@@ -13,8 +13,30 @@ import (
 )
 
 type examination struct {
-	Cases    []product.Case `json:"cases"`
-	MoldHash string         `json:"mold_hash"`
+	Cases        []product.Case `json:"cases"`
+	Requirements []requirement  `json:"requirements"`
+	MoldHash     string         `json:"mold_hash"`
+}
+
+type requirement struct {
+	ID     string   `json:"id"`
+	Kind   string   `json:"kind"`
+	Source string   `json:"source"`
+	Tools  []string `json:"tools"`
+	Status string   `json:"status"`
+}
+
+func decodeExamination(raw json.RawMessage) (examination, error) {
+	if err := uniqueJSON(raw); err != nil {
+		return examination{}, err
+	}
+	var result examination
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&result); err != nil {
+		return examination{}, errors.New("return requirements and cases only")
+	}
+	return result, nil
 }
 
 // Validate examiner output before caching it or spending a builder call.

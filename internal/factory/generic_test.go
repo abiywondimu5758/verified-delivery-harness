@@ -53,7 +53,9 @@ func testLifecycleMode(t *testing.T, recovery, worker bool) {
 	cases[0].Name = "private-test-marker"
 	for i := range cases {
 		cases[i].Evidence = []string{"Send daily reports"}
+		cases[i].Requirement = "daily_report"
 	}
+	requirements := []requirement{{ID: "daily_report", Kind: "schedule.daily", Source: "Send daily reports", Tools: []string{"report_send"}, Status: "handled"}}
 	modelCalls, worldEffects, announcements, practiceEffects := 0, 0, 0, 0
 	breakBuild := false
 	failBuilderOnce := !recovery
@@ -96,12 +98,12 @@ func testLifecycleMode(t *testing.T, recovery, worker bool) {
 			} else if isExaminer {
 				exams++
 				if recovery && exams == 1 {
-					answer = map[string]any{"cases": cases[:2]}
+					answer = map[string]any{"requirements": requirements, "cases": cases[:2]}
 				} else {
 					if recovery && exams == 2 && !strings.Contains(string(raw), "3 to 40 cases") {
 						t.Fatal("missing examiner feedback")
 					}
-					answer = map[string]any{"cases": cases}
+					answer = map[string]any{"requirements": requirements, "cases": cases}
 				}
 			} else if strings.Contains(string(raw), "approval boundary") {
 				t.Fatal("examiner cases leaked to builder")

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -69,6 +70,62 @@ func validateCaseEvidence(cases []product.Case, contract sourceContract) error {
 			if !valid {
 				return fmt.Errorf("examiner case %s quotes no exact authoritative source", c.Name)
 			}
+		}
+	}
+	return nil
+}
+
+func validateRequirements(exam examination, contract sourceContract) error {
+	if len(exam.Requirements) == 0 || len(exam.Requirements) > 40 {
+		return errors.New("examiner needs 1 to 40 source-backed requirements")
+	}
+	byID := map[string]requirement{}
+	for _, requirement := range exam.Requirements {
+		if requirement.ID == "" || len(requirement.ID) > 80 || requirement.Kind == "" || requirement.Source == "" || len(requirement.Source) > 500 {
+			return errors.New("requirement needs bounded id, kind and source")
+		}
+		if _, exists := byID[requirement.ID]; exists {
+			return errors.New("duplicate requirement id")
+		}
+		if len(contract.Kinds) > 0 && !slices.Contains(contract.Kinds, requirement.Kind) {
+			return errors.New("requirement uses an undocumented delivery kind")
+		}
+		if requirement.Status != "handled" && requirement.Status != "deferred" && requirement.Status != "rejected" {
+			return errors.New("requirement needs a valid receipt status")
+		}
+		found := false
+		if len(requirement.Source) >= 12 {
+			for _, value := range contract.Sources {
+				if strings.Contains(value, requirement.Source) {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return fmt.Errorf("requirement %s cites no exact authoritative source", requirement.ID)
+		}
+		byID[requirement.ID] = requirement
+	}
+	used := map[string]bool{}
+	for _, c := range exam.Cases {
+		requirement, ok := byID[c.Requirement]
+		if !ok {
+			return fmt.Errorf("examiner case %s references no validated requirement", c.Name)
+		}
+		if requirement.Kind != c.Kind || requirement.Status != c.Output["status"] || len(requirement.Tools) != len(c.Calls) {
+			return fmt.Errorf("examiner case %s contradicts its requirement", c.Name)
+		}
+		for i, call := range c.Calls {
+			if requirement.Tools[i] != call.Tool {
+				return fmt.Errorf("examiner case %s contradicts required tool sequence", c.Name)
+			}
+		}
+		used[c.Requirement] = true
+	}
+	for id := range byID {
+		if !used[id] {
+			return fmt.Errorf("requirement %s has no examiner case", id)
 		}
 	}
 	return nil

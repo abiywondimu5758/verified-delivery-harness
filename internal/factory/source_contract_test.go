@@ -46,3 +46,27 @@ func TestMissingEffectNamesTheActualGap(t *testing.T) {
 		t.Fatal("missing effect was hidden", err)
 	}
 }
+
+func TestRequirementsAreSharedWithoutPrivateCases(t *testing.T) {
+	contract := sourceContract{Kinds: []string{"ticket.created"}, Sources: map[string]string{"policy": "A skipped box must update the kitchen before the ticket is solved."}}
+	caseInput := product.Case{Name: "private-case-name", Requirement: "skip", Kind: "ticket.created", Evidence: []string{"A skipped box must update the kitchen"}, Input: map[string]any{"payload": map[string]any{"ticket_id": "private-ticket"}}, Calls: []product.ExpectedCall{{Tool: "kitchen_update", Args: map[string]any{"ticket_id": "private-ticket"}}}, Output: map[string]any{"status": "handled"}}
+	exam := examination{Requirements: []requirement{{ID: "skip", Kind: "ticket.created", Source: "A skipped box must update the kitchen", Tools: []string{"kitchen_update"}, Status: "handled"}}, Cases: []product.Case{caseInput}}
+	if err := validateRequirements(exam, contract); err != nil {
+		t.Fatal(err)
+	}
+	payload := builderPayloadWithRequirements(json.RawMessage(`{"request":"Build the desk"}`), nil, "", exam.Requirements)
+	if strings.Contains(payload, caseInput.Name) || strings.Contains(payload, "private-ticket") || !strings.Contains(payload, "kitchen_update") {
+		t.Fatal("builder payload did not preserve contract privacy", payload)
+	}
+	bad := exam
+	bad.Cases = []product.Case{caseInput}
+	bad.Cases[0].Calls = []product.ExpectedCall{{Tool: "helpdesk_set_status", Args: map[string]any{}}}
+	if validateRequirements(bad, contract) == nil {
+		t.Fatal("case contradicted required tool sequence")
+	}
+	bad.Cases[0].Calls = exam.Cases[0].Calls
+	bad.Cases[0].Output = map[string]any{"status": "rejected"}
+	if validateRequirements(bad, contract) == nil {
+		t.Fatal("case contradicted required receipt")
+	}
+}

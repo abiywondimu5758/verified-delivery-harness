@@ -81,13 +81,14 @@ func TestGeminiFourKindInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	var raw json.RawMessage
-	if err := m.GenerateJSON(ctx, examinerInstruction, string(mold), 10000, &raw); err != nil {
+	if err := m.GenerateJSON(ctx, examinerInstruction+examinerRequirementsInstruction, string(mold), 10000, &raw); err != nil {
 		t.Fatal(err)
 	}
-	cases, err := decodeCases(raw)
+	exam, err := decodeExamination(raw)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%v: %s", err, raw)
 	}
+	cases := exam.Cases
 	if err := validateExam(cases, nil, true, now); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,10 @@ func TestGeminiFourKindInterface(t *testing.T) {
 	if err := validateCaseEvidence(cases, contract); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.GenerateJSON(ctx, builderInstruction, builderPayload(mold, nil, ""), 12000, &raw); err != nil {
+	if err := validateRequirements(exam, contract); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.GenerateJSON(ctx, builderInstruction, builderPayloadWithRequirements(mold, nil, "", exam.Requirements), 12000, &raw); err != nil {
 		t.Fatal(err)
 	}
 	p, err := decodeProgram(raw)
