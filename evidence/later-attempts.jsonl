@@ -1,0 +1,2 @@
+{"state": "failed", "run_id": "01a2904e-52e6-748d-8564-a0846b543cc7", "attempts": 5, "order_id": "larkspur-order-1", "last_note": "unexpected builder envelope fields", "updated_at": "2026-12-19T21:57:16.235077+00:00"}
+{"state": "failed", "run_id": "01a2905e-1a44-7573-b1dc-f17b3847f6da", "attempts": 5, "order_id": "larkspur-order-1", "last_note": "ticket_missing_meal_refund: first read helpdesk_get_ticket with top-level text and nested ticket", "updated_at": "2026-12-19T22:14:22.453415+00:00"}

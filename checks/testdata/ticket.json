@@ -1,0 +1,36 @@
+{
+  "workflows": {
+    "ticket.created": [
+      {
+        "id": "get_ticket",
+        "tool": "helpdesk_get_ticket",
+        "args": {
+          "ticket_id": {
+            "$ref": "input.payload.ticket_id"
+          }
+        }
+      },
+      {
+        "id": "get_order",
+        "tool": "orders_get",
+        "args": {
+          "order_id": {
+            "$ref": "input.payload.order_id"
+          }
+        }
+      },
+      {
+        "id": "finish_ticket",
+        "return": {
+          "status": "handled",
+          "summary": "Ticket processed."
+        }
+      }
+    ]
+  },
+  "identities": {
+    "ticket.created": {
+      "$ref": "input.payload.ticket_id"
+    }
+  }
+}

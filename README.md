@@ -1,6 +1,31 @@
 # Verified Delivery Harness
 
-Go backend for the TRP2 Week 2 interim. The Halden Trail handler receives signed Factory v1 calls, interviews the simulated client, serves tickets against a versioned returns policy, and completes approvals from signed webhooks. Run it on a VPS behind an HTTPS reverse proxy.
+**TRP2 · Week 2 Final 3 · Larkspur Pantry**
+
+[Results](RESULTS.md) · [Releases](RELEASES.md) · [Design](DESIGN.md) · [Claims and gaps](CLAIMS.md) · [Evidence method](evidence/README.md)
+
+The Go service takes a client order, gathers requirements, builds a versioned workflow, tests it and serves deliveries through a shared interpreter backed by PostgreSQL. The selected [Sim Hours run](evidence/debrief.txt) reached acceptance and scored **52/100**. The most important finding is in the Git trees. Two releases served traffic, but both used the same executable. The ticket workflow looked up a ticket and its order, returned handled and left the customer's request unresolved.
+
+## Start with the evidence
+
+| Review question | First file | Implementation |
+|---|---|---|
+| What did the client say, and what changed? | [13 saved interviews and 15 timeline asks](conversations/README.md) · [molds](molds) | [Discovery](internal/factory/generic_discovery.go) |
+| Which issue, identity and commit belong to each order? | [Release trace](RELEASES.md) · [acknowledgements](ledger/releases.jsonl) | [Git writer](internal/product/repository.go) · [publisher](internal/product/publish.go) |
+| Why did the gate pass? | [Examiner matrix](checks/README.md) · [stage records](ledger/stages.jsonl) | [Generation](internal/factory/generic.go) · [gate](internal/product/gate.go) |
+| Which version handled a retry? | [Switch walkthrough](DESIGN.md) · [receipts](deliveries/receipts.jsonl) | [Lifecycle](internal/factory/lifecycle.go) · [delivery](internal/factory/delivery.go) |
+| What did each route cost? | [Measured results](RESULTS.md) · [attempt ledger](ledger/model-attempts.jsonl) | [Metering](internal/factory/model_attempt.go) · [transport](internal/wire/model.go) |
+| Which conclusions remain unverified? | [Claim register](CLAIMS.md) | [Evidence exporter](internal/factory/evidence.go) |
+
+Run **`python3 scripts/verify_evidence.py`** from this directory for an offline review. Compare with [the saved output](evidence/reconciliation.txt). No account, model calls, database or Sim Hours run is needed for this check.
+
+**Replay the gap** with `sh scripts/replay_ticket.sh`. Both historical programs passed a two-read expectation and failed when the test required a refund. See the [experiment and limitations](checks/README.md#run-the-missing-refund-experiment) and [historical output](checks/contrast.txt).
+
+## Contributions and revision history
+
+The project combines a Go Factory endpoint, signed HTTP and Relay handling, PostgreSQL recovery, interview planning, a restricted workflow interpreter, examiner and builder separation, repository publication, release switching and operator evidence export. Development, debugging, testing and evidence preparation used AI assistance. The client scenario, grading and simulated services come from Sim Hours. The evidence distinguishes provider-generated product behavior from the harness implementation.
+
+The historical reference is [b00c4b7](https://github.com/abiywondimu5758/verified-delivery-harness/tree/b00c4b7d2ee793ba71a0187290c4d1fb67e615bc), deployed immediately before the selected run according to [Actions](evidence/ci.json). The product SHAs in RELEASES.md belong to the separate product repository. The submitted harness tree includes later safeguards through [72250ad](https://github.com/abiywondimu5758/verified-delivery-harness/commit/72250adb159a43453387b7b2931e0eae2951b883). The dated Halden, Saturday readiness and generated-product audits are historical engineering notes. Their earlier estimates and plans do not describe this graded run.
 
 ## Run locally
 
@@ -10,7 +35,7 @@ Go backend for the TRP2 Week 2 interim. The Halden Trail handler receives signed
 4. On the VPS, proxy the public HTTPS hostname to the service's loopback port. [Caddy example](deploy/Caddyfile.example)
 5. Register `https://<hostname>/mcp` under My agents → Endpoints as `factory@1.0.0` using HTTPS. Save the signing secret in the VPS `.env`, recreate the backend, run Check health and Check contract, then use the practice contract-check scenario before spending a Halden attempt. [Factory contract](https://simhours.10academy.org/practice/help/factory-contract)
 
-Only send simulated tickets to the service. Set `STOP_MUTATIONS=true` and restart to pause world mutations. Keep the deployment steady during the graded shift. The Sim Hours run is the interim submission. Attach evidence files on later submission pages that accept them.
+Only send simulated tickets to the service. Set `STOP_MUTATIONS=true` and restart to pause world mutations. Keep the deployment steady during the graded shift. The selected Week 2 evidence is already included in this repository.
 
 ## GitHub Actions and the VPS
 
@@ -36,7 +61,7 @@ See [design and known gaps](DESIGN.md). The implementation was written for this 
 
 ## Generated products
 
-Non-Halden clients can use the gated Gemini product pipeline with `ENABLE_GENERATED_PRODUCTS=true`. Persist `/var/lib/factory/products` using the supplied Compose volume. The VPS rollout uses its private `ci/compose.yaml`, so update that template as well when changing mounts. See [implemented capabilities, verification and limits](GENERATED-PRODUCT-STATUS.md).
+Non-Halden clients can use the gated Gemini product pipeline with `ENABLE_GENERATED_PRODUCTS=true`. Persist `/var/lib/factory/products` using the supplied Compose volume. The VPS rollout uses its private `ci/compose.yaml`, so update that template as well when changing mounts. See [historical pre-run notes](GENERATED-PRODUCT-STATUS.md).
 
 Operator controls run locally inside the factory container: `factory pause-run RUN_ID` and `factory resume-run RUN_ID`. They use the configured database; no public control endpoint is exposed. Optional `GEMINI_INPUT_USD_PER_MILLION` and `GEMINI_OUTPUT_USD_PER_MILLION` record account-specific cost estimates when both are set. Leave both empty when rates are unknown.
 
@@ -52,7 +77,7 @@ docker compose exec -T factory factory export-evidence RUN_ID > run-evidence.tar
 tar -xf run-evidence.tar -C run-evidence
 ```
 
-The archive contains the stage ledger, available interview answers, recorded release acknowledgements and completed delivery metadata. It excludes customer payloads, model prompts, private examiner cases and receipt summaries. Review the interview text before sharing it. The exporter removes structured credential fields and known order credentials. Use the original Sim Hours debrief for missed deliveries and historical records that predate the new capture fields. See `RELEASES.md`, `RESULTS.md` and `CLAIMS.md` for how to prepare the repository submission.
+The archive contains the stage ledger, available interview answers, recorded release acknowledgements and completed delivery metadata. It excludes customer payloads, model prompts, private examiner cases and receipt summaries. Review the interview text before sharing it. The exporter removes structured credential fields and known order credentials. Use the original Sim Hours debrief for missed deliveries and historical records that predate the new capture fields. The release, results and claims reports above describe the selected export.
 
 ### Give reviewers a product repository
 

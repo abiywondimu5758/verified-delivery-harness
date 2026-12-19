@@ -1,0 +1,18 @@
+postgres (PostgreSQL) 16.16
+git version 2.49.1
+=== RUN   TestGeneratedNativeApprovalWaitsForPlanAndPinsVersion
+--- PASS: TestGeneratedNativeApprovalWaitsForPlanAndPinsVersion (0.18s)
+=== RUN   TestGeneratedRetryRetainsOriginalClockAndSuccessfulEffect
+--- PASS: TestGeneratedRetryRetainsOriginalClockAndSuccessfulEffect (0.07s)
+=== RUN   TestGeneratedSwitchPreservesInFlightVersionAndLogicalReplay
+--- PASS: TestGeneratedSwitchPreservesInFlightVersionAndLogicalReplay (0.13s)
+=== RUN   TestGenericLifecycleScheduledWorkAndRepeatedChanges
+--- PASS: TestGenericLifecycleScheduledWorkAndRepeatedChanges (0.38s)
+=== RUN   TestGenericExamAndBuilderRecovery
+--- PASS: TestGenericExamAndBuilderRecovery (0.37s)
+=== RUN   TestGenericWorkerRecoveryAndPublicationRetry
+--- PASS: TestGenericWorkerRecoveryAndPublicationRetry (0.49s)
+=== RUN   TestModelAttemptsPersistAcrossCallerRollback
+    model_attempt_test.go:94: live_provider=false injected_503=1 persisted_attempts=2 final_status=200 final_total_tokens=12
+--- PASS: TestModelAttemptsPersistAcrossCallerRollback (1.27s)
+PASS

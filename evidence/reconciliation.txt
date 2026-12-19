@@ -1,0 +1,22 @@
+1.0.0 larkspur-order-1 3553597778239cd496c3447f8fe49b96b4077fe6 interviews 6 checks 4
+  receipts 154 {'ticket.created': 153, 'schedule.packing_report': 1} p50/p95/max ms 572 3034 5148
+  first/last 2026-12-19T18:31:10.140518616Z 2026-12-19T19:14:02.874190524Z
+  discovery start to ack (s) 68.588
+  plan-discovery pass/fail 1 0 ms 5291 tokens 912
+  examine pass/fail 1 1 ms 11197 tokens 28097
+  build-and-gate pass/fail 1 0 ms 7147 tokens 12464
+  all pass/fail 3 1 ms 23635 tokens 41473
+1.1.0 larkspur-change-1 ee9398b9aca418e8796de2757d03487b5a8f4076 interviews 7 checks 4
+  receipts 152 {'ticket.created': 152} p50/p95/max ms 1274 21597 36314
+  first/last 2026-12-19T18:49:28.801886346Z 2026-12-19T19:14:04.852899552Z
+  discovery start to ack (s) 32.962
+  plan-discovery pass/fail 1 0 ms 1794 tokens 2420
+  examine pass/fail 1 1 ms 7105 tokens 122733
+  build-and-gate pass/fail 1 1 ms 7769 tokens 119870
+  all pass/fail 3 2 ms 16668 tokens 245023
+Shared program blob 11ed379a298bc889eb69dc92e7f74019af68f514
+HTTP Counter({200: 9, 503: 1}) distinct calls 9
+Known usage {'total_tokens': 286496, 'prompt_tokens': 276146, 'completion_tokens': 10350}
+Asked, unique, exported 15 13 13
+Availability misses [('LR-46', 'endpoint timeout'), ('LR-49', 'endpoint timeout'), ('LR-156', 'endpoint timeout'), ('LR-158', 'tool error'), ('LR-159', 'tool error'), ('LW-5', 'tool error')] with receipt ['LR-46']
+PASS — internal evidence checks only

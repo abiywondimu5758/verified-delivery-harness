@@ -1,0 +1,90 @@
+{
+  "commit": "tree 71a94a86301f9b9faa687f946466332def52f70f\nparent 3553597778239cd496c3447f8fe49b96b4077fe6\nauthor Factory Builder <factory@localhost> 1797706160 +0000\ncommitter Factory Builder <factory@localhost> 1797706160 +0000\n\nImplement issue d67119dce49ee0494879266b28a85e2e477aac6253f1fe3e25e509b2b0bf993b for run 01a28f90-61e3-76fa-9e28-5fd1d4d041eb\n",
+  "branch_tip": "ee9398b9aca418e8796de2757d03487b5a8f4076",
+  "main_at_review": "ee9398b9aca418e8796de2757d03487b5a8f4076",
+  "tree": [
+    "040000 tree 757b3040d02c8a8f6ba18cc4b3df6bbc0ed56069\tissues",
+    "100644 blob da79de6f59c4e5139afdc52d62f3312bb86bc197\tmold.json",
+    "100644 blob 11ed379a298bc889eb69dc92e7f74019af68f514\tprogram.json"
+  ],
+  "issues": [
+    "100644 blob ddfc82b34004ba943145a87b4342fd72f1fd04d0\t0396cd935d7bfcbf855b65db3d4249c8eb1fe9b8771f8c76db3b457d52e84671.md",
+    "100644 blob 4c2d8cebbe2258abe46686c88211975cfcd8fa45\td67119dce49ee0494879266b28a85e2e477aac6253f1fe3e25e509b2b0bf993b.md"
+  ],
+  "issue_path": "issues/d67119dce49ee0494879266b28a85e2e477aac6253f1fe3e25e509b2b0bf993b.md",
+  "issue_text": "Order larkspur-change-1 in run 01a28f90-61e3-76fa-9e28-5fd1d4d041eb\n\nImplement client rules from mold.json after the examiner gate passes.\n",
+  "program_sha256": "1e731a8b5b57a9910fb958a1c427854e4d452e4035ea8551a76e6301a497d91b",
+  "mold_sha256": "db37b66f5bc2952ba80597ec9d123bef992230d1845c18cce3f92df674512df5",
+  "workflow_steps": {
+    "schedule.packing_report": [
+      {
+        "id": "file_report",
+        "tool": "kitchen_file_packing_report",
+        "conditional": false
+      },
+      {
+        "id": "done",
+        "return": {
+          "status": "handled",
+          "summary": "Weekly packing report filed successfully."
+        },
+        "conditional": false
+      }
+    ],
+    "ticket.created": [
+      {
+        "id": "get_ticket",
+        "tool": "helpdesk_get_ticket",
+        "conditional": false
+      },
+      {
+        "id": "get_order",
+        "tool": "orders_get",
+        "conditional": false
+      },
+      {
+        "id": "finish_ticket",
+        "return": {
+          "status": "handled",
+          "summary": "Ticket processed."
+        },
+        "conditional": false
+      }
+    ],
+    "webhook.approval.decided": [
+      {
+        "id": "read_state",
+        "tool": "factory_state_get",
+        "conditional": false
+      },
+      {
+        "id": "check_approval",
+        "return": {
+          "status": "handled",
+          "summary": "Approval webhook processed."
+        },
+        "conditional": false
+      }
+    ],
+    "webhook.refund.settled": [
+      {
+        "id": "read_refund_state",
+        "tool": "factory_state_get",
+        "conditional": false
+      },
+      {
+        "id": "check_refund_found",
+        "tool": "helpdesk_reply",
+        "conditional": true
+      },
+      {
+        "id": "finish_settled",
+        "return": {
+          "status": "handled",
+          "summary": "Refund settled webhook processed."
+        },
+        "conditional": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+postgres (PostgreSQL) 16.16
+=== RUN   TestGeneratedNativeApprovalWaitsForPlanAndPinsVersion
+--- PASS: TestGeneratedNativeApprovalWaitsForPlanAndPinsVersion (0.17s)
+=== RUN   TestGeneratedRetryRetainsOriginalClockAndSuccessfulEffect
+--- PASS: TestGeneratedRetryRetainsOriginalClockAndSuccessfulEffect (0.08s)
+=== RUN   TestGeneratedSwitchPreservesInFlightVersionAndLogicalReplay
+--- PASS: TestGeneratedSwitchPreservesInFlightVersionAndLogicalReplay (0.14s)
+=== RUN   TestGenericExamAndBuilderRecovery
+    generic_test.go:303: product repository initialization failed
+--- FAIL: TestGenericExamAndBuilderRecovery (0.13s)
+=== RUN   TestModelAttemptsPersistAcrossCallerRollback
+    model_attempt_test.go:94: live_provider=false injected_503=1 persisted_attempts=2 final_status=200 final_total_tokens=12
+--- PASS: TestModelAttemptsPersistAcrossCallerRollback (1.12s)
+FAIL

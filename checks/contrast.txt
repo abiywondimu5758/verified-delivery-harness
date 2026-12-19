@@ -1,0 +1,14 @@
+3553597778239cd496c3447f8fe49b96b4077fe6
+=== RUN   TestRecordedTicketContrast
+    trace_test.go:26: Two lookups and handled passed
+    trace_test.go:32: Stronger expectation caught missing effect 3: payments_refund
+--- PASS: TestRecordedTicketContrast (0.00s)
+PASS
+ok  	github.com/abiywondimu5758/verified-delivery-harness/internal/product	0.011s
+ee9398b9aca418e8796de2757d03487b5a8f4076
+=== RUN   TestRecordedTicketContrast
+    trace_test.go:26: Two lookups and handled passed
+    trace_test.go:32: Stronger expectation caught missing effect 3: payments_refund
+--- PASS: TestRecordedTicketContrast (0.00s)
+PASS
+ok  	github.com/abiywondimu5758/verified-delivery-harness/internal/product	0.010s

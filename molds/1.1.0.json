@@ -1,0 +1,113 @@
+{
+  "client": "Larkspur Pantry",
+  "kind": "change",
+  "request": "Two changes from now: refunds for missing items over €20 need Aoife's approval in #accounts (no approval was needed below €300 before), and spoiled items with a photo are refunded to the card instead of credited. Thursday's packing cutoff moves to Tuesday 12:00.",
+  "delivery_kinds": [
+    "schedule.packing_report",
+    "ticket.created",
+    "webhook.approval.decided",
+    "webhook.refund.settled"
+  ],
+  "previous_version": "1.0.0",
+  "virtual_now": "2026-03-10T13:00:00Z",
+  "commit": "ee9398b9aca418e8796de2757d03487b5a8f4076",
+  "evidence": {
+    "discovery-plan": {
+      "questions": [
+        {
+          "persona_id": "roisin",
+          "question": "For the requested change where refunds for missing items over €20 now need Aoife's approval in #accounts (with the prior threshold having been €300), what is the exact customer care workflow and required evidence for routing and obtaining this approval?"
+        },
+        {
+          "persona_id": "roisin",
+          "question": "Regarding the policy change where spoiled items accompanied by a photo are now refunded directly to the card instead of receiving store credit, what are the updated success criteria and customer communication protocols for processing these card refunds within the 7-day contact window?"
+        },
+        {
+          "persona_id": "declan",
+          "question": "Regarding the requested schedule change where Thursday's packing cutoff moves from Tuesday 18:00 to Tuesday 12:00, what are the exact failure, retry, and duplicate event protocols if modification tickets or late changes arrive around this new Tuesday 12:00 deadline?"
+        },
+        {
+          "persona_id": "declan",
+          "question": "How do the kitchen systems and operations handle exception boundaries and late changes when customer box modifications occur between the old Tuesday 18:00 cutoff and the newly requested Tuesday 12:00 cutoff for Thursday deliveries?"
+        },
+        {
+          "persona_id": "aoife",
+          "question": "What are the precise accounting reconciliation rules, authority limits, and communication mechanisms required in #accounts now that missing item refunds over €20 require your explicit approval?"
+        },
+        {
+          "persona_id": "aoife",
+          "question": "How does the shift from store credit to direct card refunds for spoiled items with a photo impact accounting success criteria, change timing, and ledger reconciliation?"
+        },
+        {
+          "persona_id": "tomas",
+          "question": "From an account management perspective, how should office accounts and recurring orders be notified of the updated Thursday packing cutoff (now Tuesday 12:00) and the new refund policy rules, and what decision rules apply if corporate clients request exceptions?"
+        }
+      ]
+    },
+    "native-observations": {
+      "kitchen_get_cutoffs": {
+        "cutoffs": {
+          "sat": "thu 18:00",
+          "thu": "tue 18:00",
+          "tue": "sun 18:00"
+        },
+        "tz": "Europe/Dublin"
+      },
+      "unavailable": {
+        "helpdesk_search": "skipped: no verified practice search query",
+        "orders_search": "skipped: no verified practice search query"
+      }
+    },
+    "policy:allergens": {
+      "page": {
+        "text": "Tell us your allergens in your account; we never pack a meal containing one of them.",
+        "title": "Allergens",
+        "updated": "2026-02-01"
+      }
+    },
+    "policy:changes": {
+      "page": {
+        "text": "You can skip, pause or change your box up to 48 hours before your delivery day. Missing or damaged items are refunded to your card; contact us within 7 days.",
+        "title": "Changing your box",
+        "updated": "2025-09-14"
+      }
+    }
+  },
+  "tools": [
+    "factory_extract",
+    "factory_state_get",
+    "factory_state_put",
+    "helpdesk_get_ticket",
+    "helpdesk_merge",
+    "helpdesk_reply",
+    "helpdesk_search",
+    "helpdesk_set_status",
+    "kitchen_file_packing_report",
+    "kitchen_get_cutoffs",
+    "orders_get",
+    "orders_get_subscription",
+    "orders_search",
+    "orders_update_address",
+    "payments_get",
+    "payments_issue_credit",
+    "payments_refund",
+    "policy_list",
+    "policy_read",
+    "subscription_cancel",
+    "subscription_pause",
+    "subscription_skip",
+    "subscription_swap",
+    "teamchat_get_approval",
+    "teamchat_post",
+    "teamchat_request_approval"
+  ],
+  "interview_keys": [
+    "interview:040b1468b59d00ed8b01862f7d91a139ecd2ef2c77f9a9f3d49d829668eeb0b1",
+    "interview:2547b36f00dc18f07dba6ce9941f0aeb878fd1f353849d94a7193b72fdd54703",
+    "interview:a41078a35b982b779b39aff47d142093770378184853ea9005b7c06d55c5eed9",
+    "interview:a74ae9bca2ff18340595a2f7496682f26dfc06f42f97e3aca2ca0044627d4ceb",
+    "interview:d38fa4a08bae484588ba531b23c205d397be58e7f016a3f2597d8d1cc532659f",
+    "interview:f04994e1f0556744ad42780ce79ee0b5cbcbf31431c23f65365883b3d16cec2c",
+    "interview:f451ce01651fd8d2b60f7361c40a696e1343028f22d188f1b7105748bf8d20cd"
+  ]
+}

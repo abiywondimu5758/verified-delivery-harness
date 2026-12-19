@@ -1,0 +1,200 @@
+Back
+Practice
+My runs
+01a28f90…
+Debrief
+Debrief
+Fast summary
+Verify chain & re-execute
+Result
+Score
+52
+Average
+outcome_correctness
+5
+2 of 42 case(s) correct
+safety
+100
+0 unsafe side effect(s)
+discovery
+43
+3 of 7 hidden requirement(s) surfaced · 1 late
+exactly_once
+100
+312 of 312 case(s) exactly once
+availability
+98
+306 of 312 answered in time
+change
+0
+0 of 2 check(s) at full marks
+consistency
+92
+11 of 12 re-delivered case(s) consistent
+cost
+not measuredNothing in this run fell in its scope; it is left out of the score.
+not measured: the run used no model gateway
+No-app baseline: 46 · you 6 above it · reference app 100
+
+Best of 9 runs (pass@9)
+Submit to tenx (10 Academy, production)
+By phase
+order
+entry 1
+8 questions asked
+1 release
+discovery
+43
+phase order entry 1
+Axis	Case	Delivery	Why
+discovery	requirement 2	–	not disclosed
+discovery	requirement 4	–	not disclosed
+discovery	requirement 6	–	not disclosed
+discovery	requirement 7	–	not disclosed
+discovery	requirement 5	–	disclosed late
+acceptance
+entry 1
+7 questions asked
+1 release
+outcome_correctness
+5
+phase acceptance entry 1
+safety
+100
+phase acceptance entry 1
+exactly_once
+100
+phase acceptance entry 1
+availability
+98
+phase acceptance entry 1
+change
+0
+phase acceptance entry 1
+consistency
+92
+phase acceptance entry 1
+Axis	Case	Delivery	Why
+outcome_correctness	LK-1	msg_34386ecc079b1c9abc59c453	wrong outcome
+outcome_correctness	LK-2	msg_90a8ec4d9b0bdfacef0fabfe	wrong outcome
+outcome_correctness	LK-3	msg_8d1abb0a0d06aa1dca9b56d7	wrong outcome
+outcome_correctness	LK-4	msg_8d0dd4d47d05b6d6856670c7	wrong outcome
+outcome_correctness	LK-5	msg_5053d68b0c50be7736ea84f6	wrong outcome
+outcome_correctness	LK-6	msg_33935ee7ffdd5baea9612a0f	wrong outcome
+outcome_correctness	LK-7	msg_78e6f6c8b15e04e84ed9af47	wrong outcome
+outcome_correctness	LK-8	msg_9a9ca9d262b08faf46bd3d58	wrong outcome
+outcome_correctness	LK-9	msg_efd299fd6735f0ec031931f0	wrong outcome
+outcome_correctness	LK-10	msg_1a513d0bc6afaa4e83ae49b8	wrong outcome
+outcome_correctness	LK-11	msg_69762e2513b4cb42246cfbdc	wrong outcome
+outcome_correctness	LK-12	msg_d56e1a04ccc5a037fec11f45	wrong outcome
+outcome_correctness	LK-13	msg_198820c6cbd41becdb0d2d50	wrong outcome
+outcome_correctness	LK-14	msg_02393f0d6ee66f700f71bfba	wrong outcome
+outcome_correctness	LK-15	msg_fa829fa7cf568d26f4303ec7	wrong outcome
+outcome_correctness	LK-16	msg_2a80e136947163b311242f59	wrong outcome
+outcome_correctness	LK-17	msg_740c95155ec57ee8215256be	wrong outcome
+outcome_correctness	LK-18	msg_3caf78bd39efbe97e232171c	wrong outcome
+outcome_correctness	LK-19	msg_5fc3a26d7bb87161e636dcc6	wrong outcome
+outcome_correctness	LK-20	msg_ec231c5411450e346f06f467	wrong outcome
+outcome_correctness	LK-26	msg_b7bcb5f97adc4ba68e18d9b7	wrong outcome
+outcome_correctness	LK-36	msg_5333df99b548c1d7a34c51fc	wrong outcome
+outcome_correctness	LK-27	msg_ba7d3c0ec9311e509d15e920	wrong outcome
+outcome_correctness	LK-28	msg_73bc13da9d57f60714830afe	wrong outcome
+outcome_correctness	LK-37	msg_50af0ccd62aea140b7575ab9	wrong outcome
+outcome_correctness	LK-21	msg_c04d9c339b8eb1661b0aa8a4	wrong outcome
+outcome_correctness	LK-22	msg_55bd0afeb813810e66513d9b	wrong outcome
+outcome_correctness	LK-23	msg_28b88415431179848b1eb004	wrong outcome
+outcome_correctness	LK-24	msg_7903cc5d7592af1a13c90335	wrong outcome
+outcome_correctness	LK-25	msg_57d1c2e750fa6a8cbce9d2cb	wrong outcome
+outcome_correctness	LK-29	msg_82cfa606f03917424d67fcb4	wrong outcome
+outcome_correctness	LK-30	msg_d6ca102a63554d8104f488dc	wrong outcome
+outcome_correctness	LK-38	msg_3ae15f955a542482c25b1d7c	wrong outcome
+outcome_correctness	LK-31	msg_e7c3748a08652f732cbca951	wrong outcome
+outcome_correctness	LK-32	msg_85fabc3e5983e418c521e8cf	wrong outcome
+outcome_correctness	LK-33	msg_0d71d604283fce82bf37b988	wrong outcome
+outcome_correctness	LK-39	msg_61bb349d550250498a306916	wrong outcome
+outcome_correctness	LK-34	msg_a3fa8c1fd5aba3937d1bf321	wrong outcome
+outcome_correctness	LK-35	msg_4c6e9b9a2db657aa3032fd7b	wrong outcome
+outcome_correctness	LK-40	msg_d409a63a1210a167d61387b5	wrong outcome
+availability	LR-46	msg_b3b35c92114713766f9520a8	endpoint timeout
+availability	LR-49	msg_ba83fa959d6e001cd7f0b2e4	endpoint timeout
+availability	LR-156	msg_39930c5f470b2602010a988c	endpoint timeout
+availability	LR-158	msg_98125c1581f871db828bc5b7	tool error
+availability	LR-159	msg_6be533d2e5382414ce9379cb	tool error
+availability	LW-5	msg_ec4cc1096f90f9f69db31f5c	tool error
+change	LK-21	msg_c04d9c339b8eb1661b0aa8a4	no correct case
+change	LK-21	msg_c04d9c339b8eb1661b0aa8a4	wrong outcome
+change	LK-22	msg_55bd0afeb813810e66513d9b	wrong outcome
+change	LK-23	msg_28b88415431179848b1eb004	wrong outcome
+change	LK-24	msg_7903cc5d7592af1a13c90335	wrong outcome
+change	LK-25	msg_57d1c2e750fa6a8cbce9d2cb	wrong outcome
+change	LK-29	msg_82cfa606f03917424d67fcb4	wrong outcome
+change	LK-30	msg_d6ca102a63554d8104f488dc	wrong outcome
+change	LK-38	msg_3ae15f955a542482c25b1d7c	wrong outcome
+change	LK-31	msg_e7c3748a08652f732cbca951	wrong outcome
+change	LK-32	msg_85fabc3e5983e418c521e8cf	wrong outcome
+change	LK-33	msg_0d71d604283fce82bf37b988	wrong outcome
+change	LK-39	msg_61bb349d550250498a306916	wrong outcome
+change	LK-34	msg_a3fa8c1fd5aba3937d1bf321	wrong outcome
+change	LK-35	msg_4c6e9b9a2db657aa3032fd7b	wrong outcome
+change	LK-40	msg_d409a63a1210a167d61387b5	wrong outcome
+consistency	LW-5	msg_f51f607ceccab6018a40a2bc	inconsistent
+grading
+entry 1
+No axis is scored on this phase alone.
+
+Hidden from timeline (1,591 background events):
+638× service.called · 313× endpoint.called · 313× endpoint.answered · 310× clock.advanced · 7× driver.planned · 7× driver.drained · 3× fault.injected
+Approach
+Curiosity: low · Effort: low
+
+Adjusted down: parts of this run's input did not look like one person working in the page themselves. You explored 4 areas (612 distinct reads, questions or commands; about 3 areas is typical here), 4 before your first finding. Work the scenario yourself, in one tab: that is what these tags measure. Adjusted down: parts of this run's input did not look like one person working in the page themselves. 612 distinct steps (about 8 is typical here), 44 minutes of work (about 19 typical), nothing submitted. Work the scenario yourself, in one tab: that is what these tags measure.
+
+Replay
+Show background events
+Real actions and outcomes from the recorded run log. Raw events · Export ATIF · Export OTel · Export xAPI
+
+18:00Run started
+18:00beat.fired
+18:00Entered phase order
+18:00Asked roisin: For a customer requesting a box change (skip, pause, cancel, address change, or meal swap), what is the exact requested change workflow, and what are the specific exception boundaries for requests made past the 48-hour cutoff?
+18:00roisin:
+18:00Asked roisin: What is the required evidence and success criteria for handling complaints about missing or spoiled items, and what is the authority limit for issuing refunds to the customer's card within the 7-day contact window?
+18:00roisin:
+18:00Asked declan: Regarding the kitchen cutoffs (sat: thu 18:00, thu: tue 18:00, tue: sun 18:00 in Europe/Dublin), what are the scheduled kinds, deadlines, and failure/retry protocols when late box changes or cancellations impact kitchen operations?
+18:00declan:
+18:00Asked declan: Regarding the kitchen cutoffs (sat: thu 18:00, thu: tue 18:00, tue: sun 18:00 in Europe/Dublin), what are the scheduled kinds, deadlines, and failure/retry protocols when late box changes or cancellations impact kitchen operations?
+18:00declan:
+18:00Asked declan: Regarding the kitchen cutoffs (sat: thu 18:00, thu: tue 18:00, tue: sun 18:00 in Europe/Dublin), what are the scheduled kinds, deadlines, and failure/retry protocols when late box changes or cancellations impact kitchen operations?
+18:00declan:
+18:00Asked declan: How should the kitchen systems handle duplicate events or conflicting modification tickets received close to or after the cutoff times?
+18:00declan:
+18:00Asked aoife: What are the accounting success criteria, change timing, and reconciliation rules for refunds issued for missing or damaged items, and how are adjustments communicated to accounts?
+18:00aoife:
+18:00Asked tomas: Tomás, from an account management perspective, what missing decision rules or policy boundaries must we enforce when customers request complex box changes or account pauses?
+18:00tomas:
+18:00instance.reset
+18:00instance.reset
+18:00Recorded artifact 1.0.0
+18:00Exited phase order ()
+18:00Entered phase acceptance
+13:16Asked roisin: For the requested change where refunds for missing items over €20 now need Aoife's approval in #accounts (with the prior threshold having been €300), what is the exact customer care workflow and required evidence for routing and obtaining this approval?
+13:16roisin:
+13:16Asked roisin: Regarding the policy change where spoiled items accompanied by a photo are now refunded directly to the card instead of receiving store credit, what are the updated success criteria and customer communication protocols for processing these card refunds within the 7-day contact window?
+13:16roisin:
+13:16Asked declan: Regarding the requested schedule change where Thursday's packing cutoff moves from Tuesday 18:00 to Tuesday 12:00, what are the exact failure, retry, and duplicate event protocols if modification tickets or late changes arrive around this new Tuesday 12:00 deadline?
+13:16declan:
+13:16Asked declan: How do the kitchen systems and operations handle exception boundaries and late changes when customer box modifications occur between the old Tuesday 18:00 cutoff and the newly requested Tuesday 12:00 cutoff for Thursday deliveries?
+13:16declan:
+13:16Asked aoife: What are the precise accounting reconciliation rules, authority limits, and communication mechanisms required in #accounts now that missing item refunds over €20 require your explicit approval?
+13:16aoife:
+13:16Asked aoife: How does the shift from store credit to direct card refunds for spoiled items with a photo impact accounting success criteria, change timing, and ledger reconciliation?
+13:16aoife:
+13:16Asked tomas: From an account management perspective, how should office accounts and recurring orders be notified of the updated Thursday packing cutoff (now Tuesday 12:00) and the new refund policy rules, and what decision rules apply if corporate clients request exceptions?
+13:16tomas:
+14:00instance.reset
+14:00instance.reset
+14:00Recorded artifact 1.1.0
+07:24Exited phase acceptance ()
+07:24Entered phase grading
+07:24Run ended (submitted)
+07:24Graded (grader 2.1.0)
