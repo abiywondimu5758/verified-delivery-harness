@@ -51,6 +51,9 @@ func testLifecycleMode(t *testing.T, recovery, worker bool) {
 		cases = append(cases, product.Case{Name: date, Kind: "schedule.daily", Input: map[string]any{"virtual_now": date}, Calls: []product.ExpectedCall{{Tool: "report_send", Args: map[string]any{"date": date}, Result: map[string]any{"ok": true}}}, Output: map[string]any{"status": "handled", "summary": "Sent"}})
 	}
 	cases[0].Name = "private-test-marker"
+	for i := range cases {
+		cases[i].Evidence = []string{"Send daily reports"}
+	}
 	modelCalls, worldEffects, announcements, practiceEffects := 0, 0, 0, 0
 	breakBuild := false
 	failBuilderOnce := !recovery
@@ -211,7 +214,7 @@ func testLifecycleMode(t *testing.T, recovery, worker bool) {
 	// Persist and reload exactly as a subsequent worker transaction would.
 	failures := []string{"provider_timeout"}
 	if recovery {
-		failures = []string{"3 to 40 cases", "effect differs", "nonempty workflows", "nonempty workflows"}
+		failures = []string{"3 to 40 cases", "effect 1 calls factory_state_get", "nonempty workflows", "nonempty workflows"}
 	}
 	for idx, want := range failures {
 		if worker {

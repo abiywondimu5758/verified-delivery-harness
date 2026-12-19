@@ -126,12 +126,18 @@ func decodeCases(raw json.RawMessage) ([]product.Case, error) {
 
 func gateFeedback(err error) string {
 	const base = "Repair the previous draft from source evidence only. "
-	for _, v := range []string{"effect differs from examiner expectation", "unexpected effect", "incomplete effects or incorrect receipt"} {
-		if strings.Contains(err.Error(), v) {
-			return base + "Recheck tool sequence and arguments including internal state reads, approval branches, receipt and authority. Avoid speculative reads."
+	detail := err.Error()
+	if strings.HasPrefix(detail, "examiner case ") {
+		if at := strings.Index(detail, ": "); at >= 0 {
+			detail = detail[at+2:]
 		}
 	}
-	return base + "Recheck workflow coverage, missing fields, expression types, conditions and receipts."
+	for _, v := range []string{"effect ", "unexpected effect", "missing effect"} {
+		if strings.Contains(detail, v) {
+			return base + detail + ". Recheck tool sequence and arguments including internal state reads, approval branches, receipt and authority. Avoid speculative reads."
+		}
+	}
+	return base + detail + ". Recheck workflow coverage, missing fields, expression types, conditions and receipts."
 }
 
 // uniqueJSON rejects ambiguous duplicate members at every nesting level and

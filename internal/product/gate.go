@@ -11,11 +11,12 @@ import (
 // Cases are produced from the mold before builder invocation. Builder inputs
 // never include them. The examiner receives no model/world credentials.
 type Case struct {
-	Name   string         `json:"name"`
-	Kind   string         `json:"kind"`
-	Input  map[string]any `json:"input"`
-	Calls  []ExpectedCall `json:"calls"`
-	Output map[string]any `json:"output"`
+	Name     string         `json:"name"`
+	Kind     string         `json:"kind"`
+	Input    map[string]any `json:"input"`
+	Calls    []ExpectedCall `json:"calls"`
+	Output   map[string]any `json:"output"`
+	Evidence []string       `json:"evidence,omitempty"`
 }
 type ExpectedCall struct {
 	Tool   string         `json:"tool"`
@@ -68,8 +69,11 @@ func Check(ctx context.Context, p Program, cases []Case) error {
 			}
 			want := c.Calls[n]
 			n++
-			if tool != want.Tool || !reflect.DeepEqual(args, want.Args) {
-				return nil, errors.New("effect differs from examiner expectation")
+			if tool != want.Tool {
+				return nil, fmt.Errorf("effect %d calls %s; examiner expects %s", n, tool, want.Tool)
+			}
+			if !reflect.DeepEqual(args, want.Args) {
+				return nil, fmt.Errorf("effect %d arguments differ for %s", n, tool)
 			}
 			return want.Result, nil
 		})
@@ -82,8 +86,11 @@ func Check(ctx context.Context, p Program, cases []Case) error {
 				matches = false
 			}
 		}
-		if n != len(c.Calls) || !matches {
-			return fmt.Errorf("examiner case %s: incomplete effects or incorrect receipt", c.Name)
+		if n != len(c.Calls) {
+			return fmt.Errorf("examiner case %s: missing effect %d: %s", c.Name, n+1, c.Calls[n].Tool)
+		}
+		if !matches {
+			return fmt.Errorf("examiner case %s: receipt differs on asserted fields", c.Name)
 		}
 	}
 	for kind := range p.Workflows {
