@@ -28,6 +28,7 @@ type Server struct {
 	RelayReady                             func() bool
 	GeneratedProducts                      bool
 	ProductRoot                            string
+	PublishProduct                         func(context.Context, string, string, string, string) (string, error)
 }
 
 var (

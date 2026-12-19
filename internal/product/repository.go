@@ -43,8 +43,16 @@ func SaveRepository(ctx context.Context, root, run, id, order string, program, m
 	if _, err := git("add", "--", "program.json", "mold.json", issuePath); err != nil {
 		return "", err
 	}
-	if _, err := git("commit", "--quiet", "--allow-empty", "-m", "Implement issue "+issue+" for run "+run); err != nil {
-		return "", errors.New("product repository commit failed")
+	// A lost push response may retry the same order. Keep the exact commit
+	// when the issue and generated files match the current tree.
+	if _, err := git("diff", "--cached", "--quiet"); err != nil {
+		var status *exec.ExitError
+		if !errors.As(err, &status) || status.ExitCode() != 1 {
+			return "", errors.New("could not inspect product staged changes")
+		}
+		if _, err := git("commit", "--quiet", "-m", "Implement issue "+issue+" for run "+run); err != nil {
+			return "", errors.New("product repository commit failed")
+		}
 	}
 	sha, err := git("rev-parse", "HEAD")
 	if err != nil {

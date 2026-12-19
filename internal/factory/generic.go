@@ -20,6 +20,7 @@ type generatedProduct struct {
 	Schemas   map[string]map[string]any `json:"schemas"`
 	Mold      json.RawMessage           `json:"mold"`
 	Commit    string                    `json:"commit"`
+	RepoURL   string                    `json:"repo_url,omitempty"`
 	ProductID string                    `json:"product_id"`
 }
 
@@ -305,10 +306,17 @@ func (s *Server) buildGeneric(ctx context.Context, tx pgx.Tx, state *OrderState,
 	if err != nil {
 		return Product{}, err
 	}
+	var repoURL string
+	if s.PublishProduct != nil {
+		repoURL, err = s.PublishProduct(ctx, s.ProductRoot, state.Order.RunID, state.Order.ProductID, commit)
+		if err != nil {
+			return Product{}, err
+		}
+	}
 	if err := s.stageRecord(ctx, tx, state, "build-and-gate", builder, started, builderUsage, strings.TrimSpace(commit)); err != nil {
 		return Product{}, err
 	}
-	result := Product{World: state.Order.World, RunID: state.Order.RunID, Version: version, PreviousVersion: previous.Version, Generation: previous.Generation + 1, Generated: &generatedProduct{Program: candidate.Program, Schemas: schemas, Mold: mold, Commit: strings.TrimSpace(commit), ProductID: state.Order.ProductID}}
+	result := Product{World: state.Order.World, RunID: state.Order.RunID, Version: version, PreviousVersion: previous.Version, Generation: previous.Generation + 1, Generated: &generatedProduct{Program: candidate.Program, Schemas: schemas, Mold: mold, Commit: strings.TrimSpace(commit), RepoURL: repoURL, ProductID: state.Order.ProductID}}
 	if err := put(ctx, tx, "artifact", key(state.Order.RunID, state.Order.ProductID, version), result.Generated); err != nil {
 		return Product{}, err
 	}

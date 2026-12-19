@@ -140,6 +140,14 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var publishedCommit string
+	s.PublishProduct = func(_ context.Context, root, runID, productID, commit string) (string, error) {
+		if root != s.ProductRoot || runID != run || productID != state.Order.ProductID || len(commit) != 40 {
+			t.Fatal("publication did not receive the pinned product commit")
+		}
+		publishedCommit = commit
+		return "https://github.com/fixture/private-product", nil
+	}
 	var failedStages int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM factory_state WHERE namespace='stage-ledger'
 		AND value->>'run_id'=$1 AND value->>'outcome'='failed' AND value->>'stage'='build-and-gate'`, run).Scan(&failedStages); err != nil || failedStages != 1 {
@@ -165,6 +173,11 @@ func TestGenericLifecycleScheduledWorkAndRepeatedChanges(t *testing.T) {
 		}
 		if state.State != "live" {
 			t.Fatal("release not live")
+		}
+		var record releaseEvidence
+		found, err := get(ctx, pool, "release-evidence", key(run, state.Order.ID), &record)
+		if err != nil || !found || record.Commit != publishedCommit || record.RepoURL != "https://github.com/fixture/private-product" {
+			t.Fatalf("release did not record the verified publication: %v %v", found, err)
 		}
 	}
 	if state.Release != "1.2.0" || announcements != 3 || modelCalls != 10 || practiceEffects != 3 || changeQuestions != 2 {

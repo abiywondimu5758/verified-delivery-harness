@@ -19,6 +19,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/factory"
+	"github.com/abiywondimu5758/verified-delivery-harness/internal/product"
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/relay"
 	"github.com/abiywondimu5758/verified-delivery-harness/internal/wire"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -162,6 +163,14 @@ func run(logger *slog.Logger) error {
 		ProductRoot: env("PRODUCT_REPOSITORY_ROOT", "/var/lib/factory/products"),
 		PublicURL:   public, Version: version, RepoURL: os.Getenv("FACTORY_REPO_URL"), SigningKey: secret, Client: client,
 		Models: models, Log: logger, StopMutations: os.Getenv("STOP_MUTATIONS") == "true", RelayMode: relayMode, RelayReady: relayReady.Load, GeneratedProducts: os.Getenv("ENABLE_GENERATED_PRODUCTS") == "true"}
+	botOwner, botToken := os.Getenv("PRODUCT_GITHUB_BOT_OWNER"), os.Getenv("PRODUCT_GITHUB_BOT_TOKEN")
+	if botOwner != "" || botToken != "" {
+		publisher, err := product.NewGitHubPublisher(botOwner, botToken)
+		if err != nil {
+			return err
+		}
+		service.PublishProduct = publisher.Publish
+	}
 	handler := service.Routes()
 	// Leave database capacity for the worker, health checks and durable plans.
 	slots := make(chan struct{}, 10)

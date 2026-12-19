@@ -18,7 +18,7 @@ Pull requests and pushes to `main` run formatting, vet, race tests with PostgreS
 
 On the VPS, provision a dedicated deploy key whose OpenSSH entry uses `restrict,command="/home/admin/verified-delivery/ci/receive-release.sh"`. Install the repository's `deploy/receive-release.sh`, `deploy/release.sh` and `compose.yaml` in that private directory. The forced command accepts only SHA-256 image digests from this repository's GHCR path. It uses the VPS copy of the Compose manifest. To change the deployment manifest, update the VPS copy through an administrative SSH session.
 
-Set `ENABLE_VPS_DEPLOY=true` and configure the repository secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`, and optionally `VPS_SSH_PORT`. Verify the SSH host key before setting it. API keys and the Sim Hours signing secret stay in the VPS environment file. The GitHub Actions job uses its short-lived package token to pull the image. The final product-repository creator needs its own GitHub App or dedicated bot identity.
+Set `ENABLE_VPS_DEPLOY=true` and configure the repository secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`, and optionally `VPS_SSH_PORT`. Verify the SSH host key before setting it. API keys and the Sim Hours signing secret stay in the VPS environment file. The GitHub Actions job uses its short-lived package token to pull the image. Product publishing uses a separate credential configured on Contabo.
 
 ## Verification
 
@@ -75,3 +75,9 @@ Replace `COMMIT_SHA` with the full recorded SHA. The command streams that pinned
 The Relay worker retries with a fresh MCP session and bounded backoff. The Docker health check uses `/healthz` so a Relay outage does not force a process restart. Before a run, require `/readyz` and the Sim Hours endpoint's **Check health** to pass.
 
 In Relay mode, a configured HTTPS origin and signing secret also enable signed MCP health probes on the existing HTTPS endpoint. HTTPS advertises only `describe` in that mode. Run calls still arrive through Relay.
+
+### Publish generated products to private GitHub repositories
+
+Set `PRODUCT_GITHUB_BOT_OWNER` to the GitHub account that should own the product repositories and `PRODUCT_GITHUB_BOT_TOKEN` to that account's publishing token in the VPS secret environment. This can be a dedicated machine account or the operator's account. The token must be able to create private repositories and write Git contents in future repositories created under that account. Use a separate fine-grained token with the needed permissions and a short expiration. Do not reuse the CI package token or an existing general-purpose token.
+
+The publisher creates one private repository per generated product within a run. Approved changes reuse that repository. It pushes the exact local release to `main` and to its `release-<commit>` branch, reads both refs back, and records the repository URL with the release. A publishing error blocks the new release. With both bot settings unset, the existing local-only export behavior remains available. Reviewer access to each private repository must be granted separately. The built-in Halden handler does not generate historical product commits.

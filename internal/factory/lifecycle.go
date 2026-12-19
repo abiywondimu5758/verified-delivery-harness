@@ -526,6 +526,7 @@ func (s *Server) announceRelease(ctx context.Context, tx pgx.Tx, client *wire.Cl
 	}
 	if generated.Generated != nil {
 		entry.Commit = generated.Generated.Commit
+		entry.RepoURL = generated.Generated.RepoURL
 	}
 	if state.Order.Kind == "change" {
 		change := map[string]string{"order_id": state.Order.ID, "version": state.Release}
@@ -543,6 +544,10 @@ func (s *Server) announceRelease(ctx context.Context, tx pgx.Tx, client *wire.Cl
 	if generated.Generated != nil {
 		release["commit_sha"] = generated.Generated.Commit
 		release["notes"] = "Generated interpreted application; examiner gate passed; local product repository recorded"
+		if entry.RepoURL != "" {
+			release["repo_url"] = entry.RepoURL
+			release["notes"] = "Generated interpreted application; examiner gate passed; private GitHub release commit verified"
+		}
 	}
 	if !s.RelayMode {
 		release["webhook_url"] = s.PublicURL + "/hooks/" + url.PathEscape(state.Order.ProductID)

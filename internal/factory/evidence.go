@@ -22,6 +22,7 @@ type releaseEvidence struct {
 	Kind           string    `json:"kind"`
 	Version        string    `json:"version"`
 	Commit         string    `json:"commit,omitempty"`
+	RepoURL        string    `json:"repo_url,omitempty"`
 	AcknowledgedAt time.Time `json:"acknowledged_at"`
 }
 
