@@ -43,7 +43,7 @@ Require a distinct behavioral assertion for each approved policy change. For one
 
 ## Run the missing-refund experiment
 
-Run `sh scripts/replay_ticket.sh` from the submission root with Go 1.25 and cached dependencies. The [test](testdata/trace_test.go) uses the single-case comparator inside the real gate. The [ticket fixture](testdata/ticket.json) is a diagnostic excerpt of the ticket workflow and identity extracted identically from both commits. It allows review without product access. The overlay leaves the Go source untouched.
+Run `sh scripts/replay_ticket.sh` from the submission root with Go 1.25 and cached dependencies. The [test](testdata/trace_test.go) uses the single-case comparator inside the real gate. The [ticket fixture](testdata/ticket.json) is a diagnostic excerpt of the ticket workflow and identity extracted identically from both commits. It allows review without product access. The script executes a temporary copy of the code and checks that the named test actually ran.
 
 The [historical output](contrast.txt) was obtained by adding that test to a temporary archive of b00c4b7 and running it against each complete pinned program. The replay uses selected fields from LK-1 and LKO-1. The reads are reduced fixtures. The first expectation reproduces the examiner's tool sequence and status. The second adds a proposed refund check for the €12.50 missing meal in the €59 order, following Aoife's answer. Both products met the first expectation and failed the second with `missing effect 3: payments_refund`. The test passes when it detects that failure. It stops at the missing call, so no native payment result is assumed.
 
